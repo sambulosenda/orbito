@@ -47,20 +47,14 @@ pub fn dims(screen_aspect: f32) -> PhoneDims {
     }
 }
 
-/// Anodised aluminium finish for the enclosure and stand.
-pub(crate) fn aluminium(color: DeviceColor) -> ([f32; 3], [f32; 2]) {
-    match color {
-        DeviceColor::Black | DeviceColor::Obsidian => ([0.11, 0.115, 0.125], [0.58, 0.40]),
-        _ => ([0.54, 0.55, 0.57], [0.58, 0.34]),
-    }
+/// Anodised aluminium finish for the enclosure and stand (Studio Display ships in Silver only).
+pub(crate) fn aluminium(_color: DeviceColor) -> ([f32; 3], [f32; 2]) {
+    ([0.54, 0.55, 0.57], [0.58, 0.34])
 }
 
 /// Slightly brighter machined chamfer highlight finish.
-pub(crate) fn chamfer_metal(color: DeviceColor) -> ([f32; 3], [f32; 2]) {
-    match color {
-        DeviceColor::Black | DeviceColor::Obsidian => ([0.15, 0.155, 0.165], [0.68, 0.26]),
-        _ => ([0.62, 0.63, 0.65], [0.68, 0.22]),
-    }
+pub(crate) fn chamfer_metal(_color: DeviceColor) -> ([f32; 3], [f32; 2]) {
+    ([0.62, 0.63, 0.65], [0.68, 0.22])
 }
 
 /// Builds the 3D Studio Display body (enclosure + glass front + webcam + stand + foot).

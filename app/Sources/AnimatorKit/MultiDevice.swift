@@ -231,6 +231,7 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var deviceModel: String = ""
     public var deviceColor: DeviceColor = .black
     public var deviceSize: DeviceSize = .pro
+    public var watchBand: WatchBand?
     public var deviceLogo: Bool = false
     public var flat: Bool = false
     /// The screen alone, with no device around it (nil: off, as for a track saved before it
@@ -239,6 +240,11 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var screenCorner: Float? = nil
     public var clay: Bool = false
     public var clayColor: Rgb = Rgb(r: 0.93, g: 0.93, b: 0.92)
+    /// Custom brushed/anodised metallic device finish (nil: off).
+    public var customFinish: Bool? = nil
+    public var customFinishColor: Rgb? = nil
+    /// Omit Dynamic Island, Android punch-hole camera, or MacBook notch (nil: off).
+    public var hideNotch: Bool? = nil
     /// When true, this device is linked to the primary device group and shares its motion preset,
     /// transitions, and device keyframe moves as one rigid 3D composition.
     public var linked: Bool = true
@@ -282,7 +288,9 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
                             moves: [CameraMove] = [], rowStart: Double? = nil) -> DeviceLayerConfig {
         let r = crop.rect
         let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
-        Bezels.prepare(deviceModel: deviceModel)
+        let frame = flat && deviceSize == .watchUltra4 && deviceModel.isEmpty
+            ? Bezels.ultra4Model(color: deviceColor) : deviceModel
+        Bezels.prepare(deviceModel: frame)
         return DeviceLayerConfig(
             screenAspect: croppedAspect,
             inputQuarterTurns: media.quarterTurns,
@@ -299,15 +307,19 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             yawDeg: yawDeg,
             pitchDeg: pitchDeg,
             rollDeg: rollDeg,
-            deviceModel: deviceModel,
+            deviceModel: frame,
             deviceColor: deviceColor,
             deviceSize: deviceSize,
+            watchBand: watchBand ?? .automatic,
             deviceLogo: deviceLogo,
             flat: flat,
             screenOnly: screenOnly ?? false,
             screenCorner: screenCorner ?? defaultStyle.screenCorner,
             clay: clay,
             clayColor: clayColor,
+            customFinish: customFinish ?? false,
+            customFinishColor: customFinishColor ?? defaultStyle.customFinishColor,
+            hideNotch: hideNotch ?? false,
             // The device's own corners: the same on every device, not a setting.
             cornerRadius: defaultStyle.cornerRadius,
             linked: linked,
@@ -561,8 +573,10 @@ extension DeviceTrack {
         posX = o.posX; posY = o.posY; posZ = o.posZ; scale = o.scale
         yawDeg = o.yawDeg; pitchDeg = o.pitchDeg; rollDeg = o.rollDeg
         deviceModel = o.deviceModel; deviceColor = o.deviceColor; deviceSize = o.deviceSize
+        watchBand = o.watchBand
         deviceLogo = o.deviceLogo; flat = o.flat; screenOnly = o.screenOnly; screenCorner = o.screenCorner
         clay = o.clay; clayColor = o.clayColor
+        customFinish = o.customFinish; customFinishColor = o.customFinishColor; hideNotch = o.hideNotch
         linked = o.linked; motion = o.motion; motionSpeed = o.motionSpeed; motionBounce = o.motionBounce
         hidden = o.hidden; face = o.face
     }

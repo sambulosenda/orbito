@@ -19,28 +19,87 @@ public enum OutputPreset: String, CaseIterable, Sendable, Codable {
     var shortEdge: Int { self == .uhd4k ? 2160 : self == .qhd1440 ? 1440 : 1080 }
 }
 
-/// Output shape. App Store preview sizes are fixed and ignore the quality tier.
+/// Custom pixel dimensions for `OutputAspect.custom`, clamped to even values in 320...3840.
+public struct CustomExportSize: Codable, Equatable, Hashable, Sendable {
+    public var width: Int
+    public var height: Int
+
+    public init(width: Int = 1920, height: Int = 1080) {
+        self.width = Self.clamped(width)
+        self.height = Self.clamped(height)
+    }
+
+    public static func clamped(_ value: Int) -> Int {
+        min(max(value, 320), 3840) / 2 * 2
+    }
+
+    public var clamped: CustomExportSize { CustomExportSize(width: width, height: height) }
+}
+
+/// Output shape. App Store preview/screenshot sizes and custom dimensions ignore the quality tier.
 public enum OutputAspect: String, CaseIterable, Sendable, Codable {
     case landscape = "16:9"
+    case ultrawide = "21:9"
+    case classic = "4:3"
+    case photo = "3:2"
     case portrait = "9:16"
     case social = "4:5"
+    case portrait34 = "3:4"
+    case portrait23 = "2:3"
     case square = "1:1"
     case appStore886 = "appstore-886x1920"
     case appStore1080 = "appstore-1080x1920"
+    case appStore1920x886 = "appstore-1920x886"
+    case appStoreIPhone = "appstore-iphone-1290x2796"
+    case appStoreIPad = "appstore-ipad-2064x2752"
+    case appStoreMac = "appstore-mac-2880x1800"
+    case custom = "custom"
 
-    public var isAppStore: Bool { self == .appStore886 || self == .appStore1080 }
+    /// App Store Preview video formats (H.264, 30 fps, 15–30 s).
+    public var isAppStore: Bool {
+        self == .appStore886 || self == .appStore1080 || self == .appStore1920x886
+    }
+
+    /// Fixed App Store screenshot pixel sizes (iPhone 6.9", iPad 13", Mac 16:10).
+    public var isAppStoreScreenshot: Bool {
+        self == .appStoreIPhone || self == .appStoreIPad || self == .appStoreMac
+    }
+
+    /// True when the format carries fixed or explicit pixel dimensions instead of using the 4K/1080p tier.
+    public var isFixedSize: Bool { isAppStore || isAppStoreScreenshot || self == .custom }
+
+    /// True when wider than tall (used for side-by-side templates, resting scale and layout).
+    public func isWide(custom: CustomExportSize? = nil) -> Bool {
+        let s = size(.hd1080, custom: custom)
+        return s.width > s.height
+    }
+
     /// How long App Store Connect lets an app preview be (seconds); it refuses anything else.
     public static let appStorePreviewLengths: ClosedRange<Double> = 15...30
 
-    public func size(_ quality: OutputPreset) -> (width: Int, height: Int) {
+    public func size(_ quality: OutputPreset, custom: CustomExportSize? = nil) -> (width: Int, height: Int) {
         let s = quality.shortEdge
         switch self {
         case .landscape: return (s * 16 / 9, s)
+        case .ultrawide:
+            if quality == .uhd4k { return (3840, 1646) }
+            return ((s * 21 / 9) / 2 * 2, s)
+        case .classic: return ((s * 4 / 3) / 2 * 2, s)
+        case .photo: return ((s * 3 / 2) / 2 * 2, s)
         case .portrait: return (s, s * 16 / 9)
         case .social: return (s, s * 5 / 4)
+        case .portrait34: return (s, (s * 4 / 3) / 2 * 2)
+        case .portrait23: return (s, (s * 3 / 2) / 2 * 2)
         case .square: return (s, s)
         case .appStore886: return (886, 1920)
         case .appStore1080: return (1080, 1920)
+        case .appStore1920x886: return (1920, 886)
+        case .appStoreIPhone: return (1290, 2796)
+        case .appStoreIPad: return (2064, 2752)
+        case .appStoreMac: return (2880, 1800)
+        case .custom:
+            let c = (custom ?? CustomExportSize()).clamped
+            return (c.width, c.height)
         }
     }
 }
@@ -185,7 +244,14 @@ public enum OutputKind: String, CaseIterable, Sendable, Codable {
 public struct ExportOptions: Sendable {
     public var preset: OutputPreset = .uhd4k
     public var aspect: OutputAspect = .landscape
+    /// Custom pixel dimensions when `aspect == .custom`.
+    public var customSize: CustomExportSize? = nil
     public var codec: OutputCodec = .hevc
+
+    /// Exact output pixel dimensions for this export configuration.
+    public func resolvedSize(_ qualityOverride: OutputPreset? = nil) -> (width: Int, height: Int) {
+        aspect.size(qualityOverride ?? preset, custom: customSize)
+    }
     /// HEVC Main 10. Rendered into half-float buffers so gradients don't band.
     public var tenBit = false
     /// Touches drawn as ripples and used by auto-zoom.
@@ -202,11 +268,15 @@ public struct ExportOptions: Sendable {
     public var crop = CropSettings()
     /// Blurred regions on the edited timeline (see `censorRegions`).
     public var censors: [CensorRegion] = []
+    /// The times hands are in the picture for on the edited timeline (see `handSpans`).
+    public var handSpans: [HandSpan] = []
     public var fps: Int = 60
     public var motion: MotionPreset = .tiltSlide
     public var background: BackgroundChoice = .auto
     /// A picture lighting the device in place of the studio.
     public var environment: URL? = nil
+    /// On-screen UI chrome (iOS status bar, browser frame, macOS menu bar, dock, desktop padding).
+    public var screenChrome = ScreenChrome()
     public var style: Style = defaultStyle
     /// Limit output length; nil uses the input's duration.
     public var maxSeconds: Double? = nil
@@ -546,6 +616,9 @@ public final class Exporter: @unchecked Sendable {
             settings.tenBit = tenBit
             let renderer = try FrameRenderer(settings: settings)
             if options.environment != nil { EnvironmentPicture.apply(options.environment, to: renderer) }
+            if let rendered = ChromeRenderer.render(options.screenChrome, screenAspect: media.displayAspect, poster: media.poster) {
+                renderer.setScreenChrome(width: rendered.width, height: rendered.height, rgba: rendered.rgba, contentRect: rendered.contentRect)
+            }
             // Everything is timed from the video's start, which the intro moves `lead` in.
             let lead = timing.lead, origin = start - lead
             func moves(_ device: Bool) -> [CameraMove] {
@@ -578,6 +651,7 @@ public final class Exporter: @unchecked Sendable {
             }
             renderer.setTransitions(transitions: transitions)
             renderer.setCensors(regions: options.censors)
+            renderer.setHandSpans(spans: options.handSpans)
             renderer.setPrimaryPlacement(posX: options.primaryPlacement.posX, posY: options.primaryPlacement.posY,
                                          posZ: options.primaryPlacement.posZ, scale: options.primaryPlacement.scale)
             let shown = CardTiming.deviceShown(cards: options.cards, timing: timing, end: options.primaryVisibleEnd.map { $0 - origin })
@@ -634,7 +708,7 @@ public final class Exporter: @unchecked Sendable {
 
     private func writeMovie(_ job: Job) throws -> ExportStats {
         let options = job.options
-        let (w, h) = options.aspect.size(options.preset)
+        let (w, h) = options.resolvedSize()
         let isHEVC = options.codec == .hevc
         let isProRes = options.codec == .prores4444
         let tenBit = isHEVC && options.tenBit
@@ -755,7 +829,7 @@ public final class Exporter: @unchecked Sendable {
     static let motionBlurSamples: UInt32 = 16
 
     private func writePNG(_ job: Job) throws -> ExportStats {
-        let (w, h) = job.options.aspect.size(job.options.preset)
+        let (w, h) = job.options.resolvedSize()
         let renderer = try job.renderer(width: w, height: h)
         let source = try job.media.makeSource(start: job.start, seconds: min(job.seconds, max(0.1, job.media.duration - job.start)))
         defer { source.finish() }
@@ -782,7 +856,7 @@ public final class Exporter: @unchecked Sendable {
     private func writeGIF(_ job: Job) throws -> ExportStats {
         let options = job.options
         let wallStart = ContinuousClock.now
-        let full = options.aspect.size(.hd1080)
+        let full = options.resolvedSize(.hd1080)
         let fps = min(max(options.gifFPS, 10), 30)
         var width = min(options.gifWidth, full.width)
         var stats = ExportStats()
@@ -933,12 +1007,12 @@ public final class FrameStills: @unchecked Sendable {
 
     /// Where the device is at `times` (seconds of the video from its in point, as titles are
     /// timed) in a frame of `aspect`'s shape. A time when it isn't shown has no sample.
-    public func deviceSamples(at times: [Double], aspect: OutputAspect) throws -> [DeviceSample] {
+    public func deviceSamples(at times: [Double], aspect: OutputAspect, customSize: CustomExportSize? = nil) throws -> [DeviceSample] {
         guard !times.isEmpty else { return [] }
         lock.lock(); defer { lock.unlock() }
         // Any renderer of the scene will do: the outline is worked out for the shape asked.
         let renderer = try renderers.values.first ?? renderer(width: 160, height: 90)
-        let size = aspect.size(.hd1080)
+        let size = aspect.size(.hd1080, custom: customSize ?? job.options.customSize)
         let n = renderer.deviceOutlines(times: times.map { max(0, $0 + job.timing.lead) }, aspect: Float(size.width) / Float(size.height))
         guard n.count == times.count * 16 else { return [] }
         return times.enumerated().compactMap { i, t in
@@ -953,10 +1027,10 @@ public final class FrameStills: @unchecked Sendable {
 
     /// The point of the device's screen (0...1) under frame position (x, y) (0...1) of a frame of
     /// `aspect`'s shape, at `t` seconds of the video from its in point; nil where the screen isn't.
-    public func screenPoint(at t: Double, x: Float, y: Float, aspect: OutputAspect) throws -> CGPoint? {
+    public func screenPoint(at t: Double, x: Float, y: Float, aspect: OutputAspect, customSize: CustomExportSize? = nil) throws -> CGPoint? {
         lock.lock(); defer { lock.unlock() }
         // The camera is worked out for the renderer's own shape: a small one in this shape.
-        let full = aspect.size(.hd1080)
+        let full = aspect.size(.hd1080, custom: customSize ?? job.options.customSize)
         let renderer = try renderer(width: max(2, full.width / 8 / 2 * 2), height: max(2, full.height / 8 / 2 * 2))
         guard let p = renderer.screenPoint(t: max(0, t + job.timing.lead), x: x, y: y), p.count == 2 else { return nil }
         return CGPoint(x: CGFloat(p[0]), y: CGFloat(p[1]))
@@ -990,9 +1064,9 @@ public final class FrameStills: @unchecked Sendable {
 
     /// The frames at `times` (seconds of the output) laid out `columns` across, each `cellWidth`
     /// wide in the shape `aspect`, with the time it shows under each (as `label` words it).
-    public func contactSheet(at times: [Double], aspect: OutputAspect, columns: Int, cellWidth: Int,
+    public func contactSheet(at times: [Double], aspect: OutputAspect, customSize: CustomExportSize? = nil, columns: Int, cellWidth: Int,
                              label: (Double) -> String) throws -> CGImage {
-        let full = aspect.size(.hd1080)
+        let full = aspect.size(.hd1080, custom: customSize ?? job.options.customSize)
         let w = max(32, cellWidth / 2 * 2)
         let h = max(32, Int((Double(w) * Double(full.height) / Double(full.width) / 2).rounded()) * 2)
         let frames = try images(at: times, width: w, height: h)

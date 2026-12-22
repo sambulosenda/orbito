@@ -227,6 +227,16 @@ public struct FootageRemap {
         return out
     }
 
+    public func hands(_ list: [HandClip]) -> [HandClip] {
+        list.compactMap { c in
+            guard let a = map(c.start) else { return nil }
+            var n = c
+            n.start = a
+            n.end = max(a + 0.05, map(max(c.start, c.end - 1e-4)) ?? a + (c.end - c.start))
+            return n
+        }
+    }
+
     public func censors(_ list: [Censor]) -> [Censor] {
         list.compactMap { c in
             if c.wholeVideo { return c }

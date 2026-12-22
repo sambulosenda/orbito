@@ -1,3 +1,40 @@
+#[test]
+fn duo_glass_reflects_the_other_panel_only_while_folded_and_uncensored() {
+    use crate::*;
+
+    let mut cfg = EngineConfig::new(400, 300, duo::INNER_ASPECT);
+    cfg.preset = Preset::Static;
+    cfg.msaa = 1;
+    cfg.style.device_size = mesh::DeviceSize::Duo;
+    cfg.style.duo_pose = DuoPose::Book;
+    cfg.style.duo_fold_deg = 90.0;
+    cfg.style.device_yaw_deg = 14.0;
+    let Ok(mut engine) = Engine::new(cfg) else { return };
+    engine.set_censors(vec![Censor { rect: [0.5, 0.0, 0.5, 1.0], start: 2.0, end: 3.0 }]);
+    // Keep the left OLED black. Only light reflected from the right can
+    // turn it red. Swap frames at the same time to catch stale soft copies.
+    let black = [0, 0, 0, 255].repeat(256 * 180);
+    let mut split = black.clone();
+    for row in split.chunks_exact_mut(256 * 4) {
+        for pixel in row[128 * 4..].chunks_exact_mut(4) { pixel[0] = 255; }
+    }
+    let input = |pixels: &[u8]| engine.texture_from_rgba(256, 180, pixels).create_view(&Default::default());
+    let (dark, bright) = (input(&black), input(&split));
+    let reflected = |engine: &Engine, t| {
+        let a = engine.render_to_rgba(t, &dark);
+        let b = engine.render_to_rgba(t, &bright);
+        a.chunks_exact(4).zip(b.chunks_exact(4)).enumerate()
+            .filter(|(i, (a, b))| i % 400 < 150 && b[0].saturating_sub(a[0]) > 30)
+            .count()
+    };
+    assert!(reflected(&engine, 1.0) > 250);
+    assert_eq!(reflected(&engine, 2.5), 0);
+    let mut style = engine.cfg.style.clone();
+    style.duo_fold_deg = 180.0;
+    engine.set_style(style);
+    assert_eq!(reflected(&engine, 1.0), 0);
+}
+
 #[cfg(test)]
 mod fit_crop_tests {
     use crate::*;
@@ -236,13 +273,16 @@ mod multi_device_tests {
             roll_deg: 0.0,
             device_model: None,
             device_color: mesh::DeviceColor::Black,
-            device_size: mesh::DeviceSize::Pro,
+            device_size: mesh::DeviceSize::Pro, watch_band: Default::default(),
             device_logo: false,
             flat: false,
             screen_only: false,
             screen_corner: 0.02,
             clay: false,
             clay_color: [0.9, 0.9, 0.9],
+            custom_finish: false,
+            custom_finish_color: [0.54, 0.545, 0.56],
+            hide_notch: false,
             corner_radius: 0.65,
             linked: true,
             preset: Preset::Static,
@@ -590,8 +630,9 @@ mod multi_device_tests {
         let mut face = ExtraDeviceConfig {
             screen_aspect: 16.0 / 9.0, input_quarter_turns: 0, crop: [0.0, 0.0, 1.0, 1.0], start: 0.0, end: 10.0,
             pos_x: 0.0, pos_y: 0.0, pos_z: 0.0, scale: 1.0, yaw_deg: 0.0, pitch_deg: 0.0, roll_deg: 0.0,
-            device_model: None, device_color: mesh::DeviceColor::Black, device_size: mesh::DeviceSize::Pro,
+            device_model: None, device_color: mesh::DeviceColor::Black, device_size: mesh::DeviceSize::Pro, watch_band: Default::default(),
             device_logo: false, flat: true, screen_only: true, screen_corner: 0.02, clay: false, clay_color: [0.9; 3],
+            custom_finish: false, custom_finish_color: [0.54, 0.545, 0.56], hide_notch: false,
             corner_radius: 0.65, linked: false, preset: Preset::Static, motion_speed: 1.0, motion_bounce: 0.5,
             enter: None, leave: None, rotation_markers: Vec::new(), censors: Vec::new(), touches: Vec::new(),
             touch_offset: 0.0, indicator_radius: 0.03, ripple_size: 0.0, ripple_color: [1.0; 3], ripple_auto_color: true,
@@ -754,5 +795,168 @@ mod focus_tests {
         let a = engine.focus_at(1.0, lo + 0.1 * (hi - lo), 0.5).expect("one side");
         let b = engine.focus_at(1.0, hi - 0.1 * (hi - lo), 0.5).expect("the other");
         assert!((a - b).abs() > 0.05, "{a} {b}");
+    }
+
+    #[test]
+    fn closeup_cas_sharpens_magnified_edges_without_overshoot() {
+        // Low-res 24x48 stripe pattern magnified into a 320x180 close-up.
+        let mut pixels = Vec::with_capacity(24 * 48 * 4);
+        for _y in 0..48 {
+            for x in 0..24 {
+                let v = if x % 2 == 0 { 40u8 } else { 215u8 };
+                pixels.extend_from_slice(&[v, v, v, 255]);
+            }
+        }
+        let render = |sharpen: f32| -> Option<Vec<u8>> {
+            let mut cfg = EngineConfig::new(320, 180, 0.5);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.style.flat = true;
+            cfg.style.device_scale = 1.6;
+            cfg.style.camera_distance = 0.45;
+            cfg.style.screen_sharpen = sharpen;
+            let Ok(engine) = Engine::new(cfg) else { return None };
+            let tex = engine.texture_from_rgba(24, 48, &pixels);
+            Some(engine.render_to_rgba(0.5, &tex.create_view(&Default::default())))
+        };
+        let (Some(off), Some(on)) = (render(0.0), render(0.85)) else { return };
+        // Measure edge steepness (L2 horizontal gradient energy & peak single-pixel step) across
+        // the centre row inside the screen — total variation (L1) is invariant for monotonic ramps,
+        // while L2 energy and peak slope directly measure how crisp magnified edges are.
+        let sharpness = |rgba: &[u8]| -> (i64, i32) {
+            let mut l2 = 0i64;
+            let mut peak = 0i32;
+            for x in 110..210 {
+                let a = rgba[(90 * 320 + x) * 4] as i32;
+                let b = rgba[(90 * 320 + x + 1) * 4] as i32;
+                let d = (a - b).abs();
+                l2 += (d as i64) * (d as i64);
+                peak = peak.max(d);
+            }
+            (l2, peak)
+        };
+        let (l2_off, peak_off) = sharpness(&off);
+        let (l2_on, peak_on) = sharpness(&on);
+        assert!(
+            l2_on > l2_off * 14 / 10 && peak_on > peak_off + 15,
+            "magnification upscaler should steepen edges: on=({l2_on}, peak {peak_on}) vs off=({l2_off}, peak {peak_off})"
+        );
+        // Clamping to local neighbourhood prevents white/black halo clipping beyond source range.
+        for x in 115..205 {
+            let v = on[(90 * 320 + x) * 4];
+            assert!(v >= 35 && v <= 220, "unexpected halo value {v} at x={x}");
+        }
+    }
+
+    #[test]
+    fn colour_grading_adjusts_exposure_contrast_and_saturation() {
+        let render = |exp: f32, con: f32, sat: f32| -> Option<[i32; 3]> {
+            let mut cfg = EngineConfig::new(160, 90, 0.5);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.background = Background::Solid;
+            cfg.bg_top = [0.6, 0.25, 0.15];
+            cfg.style.grade_exposure = exp;
+            cfg.style.grade_contrast = con;
+            cfg.style.grade_saturation = sat;
+            let Ok(engine) = Engine::new(cfg) else { return None };
+            let tex = engine.texture_from_rgba(16, 32, &[120, 120, 120, 255].repeat(16 * 32));
+            let rgba = engine.render_to_rgba(0.5, &tex.create_view(&Default::default()));
+            let i = (45 * 160 + 10) * 4;
+            Some([rgba[i] as i32, rgba[i + 1] as i32, rgba[i + 2] as i32])
+        };
+        let (Some(neutral), Some(bright), Some(dark), Some(grey)) = (
+            render(0.0, 1.0, 1.0),
+            render(0.8, 1.0, 1.0),
+            render(-0.8, 1.0, 1.0),
+            render(0.0, 1.0, 0.0),
+        ) else {
+            return;
+        };
+        assert!(bright[0] > neutral[0] + 25, "bright={bright:?} neutral={neutral:?}");
+        assert!(dark[0] < neutral[0] - 25, "dark={dark:?} neutral={neutral:?}");
+        assert!((grey[0] - grey[1]).abs() <= 2 && (grey[1] - grey[2]).abs() <= 2, "desaturated should be grey: {grey:?}");
+    }
+
+    #[test]
+    fn fade_and_dip_to_black_transitions_render_cleanly() {
+        let render_at = |kind: TransitionKind, t: f64| -> Option<([i32; 3], [i32; 3])> {
+            let mut cfg = EngineConfig::new(160, 90, 0.5);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.background = Background::Solid;
+            cfg.bg_top = [0.1, 0.5, 0.9];
+            cfg.style.flat = true;
+            let Ok(mut engine) = Engine::new(cfg) else { return None };
+            engine.set_transitions(vec![DeviceTransition { at: 2.0, kind, duration: 1.0 }]);
+            let tex = engine.texture_from_rgba(16, 32, &[240, 20, 20, 255].repeat(16 * 32));
+            let rgba = engine.render_to_rgba(t, &tex.create_view(&Default::default()));
+            let center = (45 * 160 + 80) * 4;
+            let corner = (10 * 160 + 10) * 4;
+            Some((
+                [rgba[center] as i32, rgba[center + 1] as i32, rgba[center + 2] as i32],
+                [rgba[corner] as i32, rgba[corner + 1] as i32, rgba[corner + 2] as i32],
+            ))
+        };
+        // Dip to Black: pure black across the whole frame at cut t = 2.0.
+        let Some((dip_c, dip_bg)) = render_at(TransitionKind::DipToBlack, 2.0) else { return };
+        assert!(dip_c.iter().all(|&v| v <= 2) && dip_bg.iter().all(|&v| v <= 2), "dip at cut: {dip_c:?} {dip_bg:?}");
+        // Fade: background stays bright blue while red device dissolves smoothly through it.
+        let (Some((fade_full, _)), Some((fade_mid, bg_mid)), Some((fade_cut, bg_cut))) = (
+            render_at(TransitionKind::Fade, 0.5),
+            render_at(TransitionKind::Fade, 1.75),
+            render_at(TransitionKind::Fade, 2.0),
+        ) else {
+            return;
+        };
+        assert!(fade_full[0] > 180, "full red device: {fade_full:?}");
+        assert!(bg_mid[2] > 150 && bg_cut[2] > 150, "background remains solid during Fade: {bg_mid:?} {bg_cut:?}");
+        assert!(fade_cut[2] > 150 && fade_cut[0] < 60, "device gone at Fade cut: {fade_cut:?}");
+        assert!(fade_mid[0] > fade_cut[0] + 20 && fade_mid[0] < fade_full[0] - 10, "mid Fade blends cleanly: {fade_mid:?}");
+    }
+
+    #[test]
+    fn custom_metallic_finish_and_hide_notch_rebuild_body_cleanly() {
+        let d = mesh::PhoneDims::for_device(1206.0 / 2622.0, 0.18, false, mesh::DeviceSize::Pro);
+        let with_notch = mesh::phone_body_with(&d, mesh::DeviceColor::Silver, true, mesh::BodyOptions::default());
+        let no_notch = mesh::phone_body_with(&d, mesh::DeviceColor::Silver, true, mesh::BodyOptions { hide_notch: true, ..Default::default() });
+        assert!(no_notch.indices.len() < with_notch.indices.len(), "hiding Dynamic Island removes cutout geometry");
+        let custom_green = mesh::phone_body_with(
+            &d,
+            mesh::DeviceColor::Silver,
+            true,
+            mesh::BodyOptions { custom_color: Some([0.1, 0.75, 0.2]), ..Default::default() },
+        );
+        let sum_g: f32 = custom_green.vertices.iter().map(|v| v.color[1]).sum();
+        let sum_r: f32 = custom_green.vertices.iter().map(|v| v.color[0]).sum();
+        assert!(sum_g > sum_r * 2.0, "custom green finish should dominate green channel: g={sum_g} r={sum_r}");
+    }
+
+    #[test]
+    fn screen_chrome_composites_over_screen_and_insets_content() {
+        let mut cfg = EngineConfig::new(200, 120, 16.0 / 9.0);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        cfg.style.screen_only = true;
+        cfg.style.device_scale = 0.9;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        // Top half solid green chrome bar, bottom half transparent (content sits in y = 0.5..1.0).
+        let mut chrome = vec![0u8; 64 * 64 * 4];
+        for y in 0..32 {
+            for x in 0..64 {
+                let i = (y * 64 + x) * 4;
+                chrome[i] = 20;
+                chrome[i + 1] = 220;
+                chrome[i + 2] = 40;
+                chrome[i + 3] = 255;
+            }
+        }
+        engine.set_screen_chrome(64, 64, &chrome, [0.0, 0.5, 1.0, 0.5]);
+        let red = engine.texture_from_rgba(32, 18, &[230, 30, 30, 255].repeat(32 * 18));
+        let rgba = engine.render_to_rgba(0.5, &red.create_view(&Default::default()));
+        let top = (40 * 200 + 100) * 4;
+        let bot = (80 * 200 + 100) * 4;
+        assert!(rgba[top + 1] > 170 && rgba[top] < 60, "top shows green chrome bar: {:?}", &rgba[top..top + 4]);
+        assert!(rgba[bot] > 170 && rgba[bot + 1] < 60, "bottom shows inset red video: {:?}", &rgba[bot..bot + 4]);
     }
 }

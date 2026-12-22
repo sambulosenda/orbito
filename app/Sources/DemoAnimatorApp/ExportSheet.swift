@@ -53,7 +53,7 @@ struct ExportSheet: View {
                             Text("4K").tag(OutputPreset.uhd4k)
                             Text("1080p").tag(OutputPreset.hd1080)
                         }
-                        .disabled(model.aspect.isAppStore)
+                        .disabled(model.aspect.isFixedSize)
                         Picker("Frame rate", selection: $model.fps) {
                             Text("30 fps").tag(30)
                             Text("60 fps").tag(60)
@@ -77,25 +77,46 @@ struct ExportSheet: View {
                             Text("4K").tag(OutputPreset.uhd4k)
                             Text("1080p").tag(OutputPreset.hd1080)
                         }
-                        .disabled(model.aspect.isAppStore)
+                        .disabled(model.aspect.isFixedSize)
                         Picker("Frame", selection: $model.stillAtPlayhead) {
                             Text("Final pose").tag(false)
                             Text("At playhead (\(formatTime(model.preview.outputTime(at: model.preview.time))))").tag(true)
                         }
                     }
-                    Picker("Aspect", selection: $model.aspect) {
-                        ForEach(OutputAspect.allCases, id: \.self) { Text($0.rawValue).tag($0) }
+                    Picker("Aspect", selection: aspectBinding) {
+                        ForEach(OutputFormats.video, id: \.0) { Text($0.1).tag($0.0) }
+                        Divider()
+                        ForEach(OutputFormats.appStore, id: \.0) { Text($0.1).tag($0.0) }
+                        Divider()
+                        ForEach(OutputFormats.appStoreScreenshots, id: \.0) { Text($0.1).tag($0.0) }
+                        Divider()
+                        Text("Custom Size…").tag(OutputAspect.custom)
+                    }
+                    if model.aspect == .custom {
+                        CustomSizeFields()
+                    }
+                    if model.outputKind != .png {
+                        Picker("Range", selection: rangeBinding) {
+                            Text("Whole Video").tag(false)
+                            Text("Custom Range").tag(true)
+                        }
+                        if model.exportRangeEnabled {
+                            rangeControls
+                        }
                     }
                 } footer: {
                     if model.outputKind == .mp4 && model.aspect.isAppStore {
                         Text("App Store previews export as H.264 at 30 fps.")
                             .frame(maxWidth: .infinity, alignment: .leading)
-                        if !OutputAspect.appStorePreviewLengths.contains(model.preview.outputLength) {
-                            Label("App Store Connect only takes previews 15 to 30 seconds long. This video is \(formatTime(model.preview.outputLength)).",
+                        if !OutputAspect.appStorePreviewLengths.contains(model.exportDuration) {
+                            Label("App Store Connect only takes previews 15 to 30 seconds long. This video is \(formatTime(model.exportDuration)).",
                                   systemImage: "exclamationmark.triangle.fill")
                                 .foregroundStyle(.orange)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                    } else if model.aspect.isAppStoreScreenshot && model.outputKind != .png {
+                        Text("App Store screenshot sizes are best exported as PNG images.")
+                            .frame(maxWidth: .infinity, alignment: .leading)
                     } else if model.outputKind == .gif {
                         Text("Dithered, looping, and kept under 15 MB by shrinking if needed.")
                             .frame(maxWidth: .infinity, alignment: .leading)
@@ -106,7 +127,7 @@ struct ExportSheet: View {
                     let (w, h) = model.outputSize()
                     LabeledContent("Size", value: "\(w) × \(h)")
                     if model.outputKind != .png {
-                        LabeledContent("Length", value: formatTime(model.preview.outputLength))
+                        LabeledContent("Length", value: formatTime(model.exportDuration))
                     }
                     LabeledContent("Estimated file", value: ByteCountFormatter.string(
                         fromByteCount: Int64(model.estimatedBytes()), countStyle: .file))
@@ -121,7 +142,6 @@ struct ExportSheet: View {
                 }
             }
             .formStyle(.grouped)
-            .scrollDisabled(true)
             .frame(height: formHeight)
             }
 
@@ -161,13 +181,92 @@ struct ExportSheet: View {
 
     private var losesTransparency: Bool { model.backgroundMode == .transparent && model.codec != .prores4444 }
 
-    /// The form doesn't scroll, so its height has to hold every row it shows (a row is about 38 pt).
-    private var formHeight: CGFloat {
-        switch model.outputKind {
-        case .mp4: return (model.aspect.isAppStore ? 410 : (model.codec == .hevc ? 420 : 382)) + (losesTransparency ? 38 : 0)
-        case .gif: return 382
-        case .png: return 330
+    private var aspectBinding: Binding<OutputAspect> {
+        Binding(
+            get: { model.aspect },
+            set: { a in
+                if a == .custom && model.aspect != .custom {
+                    let s = model.aspect.size(.hd1080, custom: model.customSize)
+                    model.customSize = CustomExportSize(width: s.width, height: s.height)
+                }
+                model.aspect = a
+            }
+        )
+    }
+
+    private var rangeBinding: Binding<Bool> {
+        Binding(
+            get: { model.exportRangeEnabled },
+            set: { on in
+                model.exportRangeEnabled = on
+                if on { model.prepareExportRange() }
+            }
+        )
+    }
+
+    private var rangeControls: some View {
+        let total = max(0.1, model.preview.outputLength)
+        let playhead = min(max(0, model.preview.outputTime(at: model.preview.time)), total)
+        let fromBinding = Binding<Double>(
+            get: { model.clampedExportRange.lowerBound },
+            set: { v in
+                let lo = min(max(0, v), max(0, total - 0.1))
+                model.exportRangeStart = lo
+                if model.exportRangeEnd < lo + 0.1 { model.exportRangeEnd = min(total, lo + 0.1) }
+            }
+        )
+        let toBinding = Binding<Double>(
+            get: { model.clampedExportRange.upperBound },
+            set: { v in
+                let hi = min(max(0.1, v), total)
+                model.exportRangeEnd = hi
+                if model.exportRangeStart > hi - 0.1 { model.exportRangeStart = max(0, hi - 0.1) }
+            }
+        )
+        return VStack(spacing: 8) {
+            HStack(spacing: 6) {
+                Text("From").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                TextField("Start", value: fromBinding, format: .number.precision(.fractionLength(0...2)))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 64)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                Text("s").font(.callout).foregroundStyle(.secondary)
+                Button("Playhead") {
+                    fromBinding.wrappedValue = playhead
+                }
+                .controlSize(.small)
+                .help("Set range start to current playhead (\(formatTime(playhead)))")
+            }
+            HStack(spacing: 6) {
+                Text("To").font(.callout).foregroundStyle(.secondary)
+                Spacer(minLength: 4)
+                TextField("End", value: toBinding, format: .number.precision(.fractionLength(0...2)))
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 64)
+                    .multilineTextAlignment(.trailing)
+                    .monospacedDigit()
+                Text("s").font(.callout).foregroundStyle(.secondary)
+                Button("Playhead") {
+                    toBinding.wrappedValue = playhead
+                }
+                .controlSize(.small)
+                .help("Set range end to current playhead (\(formatTime(playhead)))")
+            }
         }
+    }
+
+    private var formHeight: CGFloat {
+        let extraCustom: CGFloat = model.aspect == .custom ? 38 : 0
+        let extraRange: CGFloat = model.outputKind == .png ? 0 : (model.exportRangeEnabled ? 116 : 38)
+        let base: CGFloat
+        switch model.outputKind {
+        case .mp4: base = (model.aspect.isAppStore ? 410 : (model.codec == .hevc ? 420 : 382)) + (losesTransparency ? 38 : 0)
+        case .gif: base = 382
+        case .png: base = 330
+        }
+        return min(540, base + extraCustom + extraRange)
     }
 
     private var header: some View {

@@ -154,4 +154,42 @@ final class GapExportTests: XCTestCase {
         XCTAssertLessThan(inGap, 0.005, "nothing but the background in the gap")
         XCTAssertGreaterThan(after, 0.05, "the device is back after the gap")
     }
+
+    func testCompositionWaveformKeepsSilenceAlignedAcrossEmptyRanges() async throws {
+        let folder = try scratchFolder(self)
+        let toneURL = folder.appendingPathComponent("tone.wav")
+        do {
+            let format = try XCTUnwrap(AVAudioFormat(standardFormatWithSampleRate: 44_100, channels: 1))
+            let file = try AVAudioFile(forWriting: toneURL, settings: format.settings)
+            let frameCount = AVAudioFrameCount(44_100 * 3)
+            let buffer = try XCTUnwrap(AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frameCount))
+            buffer.frameLength = frameCount
+            let channel = try XCTUnwrap(buffer.floatChannelData?[0])
+            for i in 0..<Int(frameCount) {
+                channel[i] = 0.7 * Float(sin(2 * .pi * 440 * Double(i) / 44_100))
+            }
+            try file.write(from: buffer)
+        }
+
+        let source = AVURLAsset(url: toneURL)
+        let audioTracks = try await source.loadTracks(withMediaType: .audio)
+        let track = try XCTUnwrap(audioTracks.first)
+        let comp = AVMutableComposition()
+        let compTrack = try XCTUnwrap(comp.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid))
+        let one = CMTime(seconds: 1, preferredTimescale: 6000)
+        try compTrack.insertTimeRange(CMTimeRange(start: .zero, duration: one), of: track, at: .zero)
+        compTrack.insertEmptyTimeRange(CMTimeRange(start: one, duration: one))
+        try compTrack.insertTimeRange(CMTimeRange(start: CMTime(seconds: 2, preferredTimescale: 6000), duration: one),
+                                      of: track, at: CMTime(seconds: 2, preferredTimescale: 6000))
+
+        let peaks = await AudioWaveform.peaks(comp, perSecond: 40)
+        XCTAssertGreaterThanOrEqual(peaks.count, 115)
+        guard peaks.count >= 115 else { return }
+        let maxFirst = peaks[8..<32].max() ?? 0
+        let maxGap = peaks[48..<72].max() ?? 1
+        let maxLast = peaks[88..<112].max() ?? 0
+        XCTAssertGreaterThan(maxFirst, 0.3, "first second should carry the tone")
+        XCTAssertLessThan(maxGap, 0.01, "empty range should remain silent in the waveform")
+        XCTAssertGreaterThan(maxLast, 0.3, "last second should stay aligned after the gap")
+    }
 }

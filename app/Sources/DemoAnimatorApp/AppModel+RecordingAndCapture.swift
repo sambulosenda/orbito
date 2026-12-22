@@ -108,6 +108,17 @@ extension AppModel {
         startRecording(named: device.name) { try await IPhoneRecording.start(device, to: $0) }
     }
 
+    /// The app a Mac-window recording was made of, from the name `startRecording` gave its file
+    /// ("Safari 2026-11-10 at 15.34.52.mov"): what the menu bar of Screen UI names. Nil for any
+    /// other file, and for a recording of a phone, tablet, watch or whole display.
+    var recordedAppName: String? {
+        guard let name = input?.deletingPathExtension().lastPathComponent,
+              let stamp = name.range(of: #" \d{4}-\d{2}-\d{2} at \d{2}\.\d{2}\.\d{2}$"#, options: .regularExpression) else { return nil }
+        let app = String(name[..<stamp.lowerBound])
+        let device = ["iPhone", "iPad", "Apple Watch", "Apple TV", "Apple Vision"].contains { app.hasPrefix($0) }
+        return app.isEmpty || device || app.hasSuffix("Display") ? nil : app
+    }
+
     func startRecording(named name: String, _ start: @escaping (URL) async throws -> any ScreenRecording) {
         guard screenRecording == nil, !startingRecording else { return }
         startingRecording = true
@@ -377,6 +388,8 @@ extension AppModel {
 
     func pushCensors() { preview.setCensors(censorRegions(censors, edits: edits)) }
 
+    func pushHands() { preview.setHandSpans(handSpans(hands, edits: edits)) }
+
     func drawCensor() {
         guard !refuseLocked(.blur) else { return }
         drawingCensor = true
@@ -483,6 +496,7 @@ extension AppModel {
             let colors = template.builtInLook?.colors
             var base = defaultStyle
             base.deviceSize = style.deviceSize
+            base.watchBand = style.watchBand
             base.deviceColor = style.deviceColor
             base.deviceModel = style.deviceModel
             var s = template.style(from: base, aspect: shape, wideDevice: deviceIsWide)
@@ -490,6 +504,7 @@ extension AppModel {
                 s.cameraYawDeg = cam.yaw
                 s.cameraPitchDeg = cam.pitch
                 s.cameraDistance = cam.distance
+                s.cameraPanY = 0.075
             }
             r.configure(poster: preview.poster, palette: colors.map { [$0.0, $0.1] } ?? preview.palette, style: s)
             stills[template.id] = r.image(.static, at: 1, cached: false)
@@ -501,7 +516,7 @@ extension AppModel {
     var studioImageKey: String {
         let s = style
         let poster = preview.poster.map { String(UInt(bitPattern: ObjectIdentifier($0).hashValue)) } ?? "none"
-        return "\(s.deviceModel)|\(s.deviceSize)|\(s.duoPose)|\(s.duoFoldDeg)|\(s.deviceColor)|\(s.flat)|\(s.screenOnly)|\(s.screenCorner)|\(s.clay)|\(s.clayColor)|\(s.cornerRadius)|\(poster)"
+        return "\(s.deviceModel)|\(s.deviceSize)|\(s.watchBand)|\(s.duoPose)|\(s.duoFoldDeg)|\(s.deviceColor)|\(s.flat)|\(s.screenOnly)|\(s.screenCorner)|\(s.clay)|\(s.clayColor)|\(s.cornerRadius)|\(poster)"
     }
 
     /// Renders the device under each studio light: turned, so its frame and glass catch the
@@ -542,6 +557,7 @@ extension AppModel {
         let renderer = ThumbnailRenderer(width: 168, height: 112)
         var s = defaultStyle
         s.deviceSize = style.deviceSize
+        s.watchBand = style.watchBand
         s.deviceColor = style.deviceColor
         s.deviceModel = style.deviceModel
         s.duoPose = style.duoPose
@@ -689,7 +705,7 @@ extension AppModel {
         let size = s == .zero ? "" : " · \(Int(s.width))×\(Int(s.height))"
         let length = preview.isStill ? "Screenshot" : formatTime(preview.duration) + (edits == nil ? "" : " edited")
         // (The recording's shape guesses phone or tablet; a laptop is chosen, never guessed.)
-        let device = style.screenOnly ? "Screen" : style.deviceSize == .monitor ? "Studio Display" : style.deviceSize == .monitorXdr ? "Studio Display XDR" : style.deviceSize == .imac ? "iMac 24\"" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .laptop16 ? "MacBook Pro 16\"" : style.deviceSize == .laptopOled ? "MacBook Pro 14\" OLED" : style.deviceSize == .laptop16Oled ? "MacBook Pro 16\" OLED" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize == .watch ? "Apple Watch" : style.deviceSize == .watchUltra ? "Apple Watch Ultra" : preview.deviceName
+        let device = style.screenOnly ? "Screen" : style.deviceSize == .monitor ? "Studio Display" : style.deviceSize == .monitorXdr ? "Studio Display XDR" : style.deviceSize == .imac ? "iMac 24\"" : style.deviceSize == .laptop ? "Laptop" : style.deviceSize == .laptop16 ? "MacBook Pro 16\"" : style.deviceSize == .laptopOled ? "MacBook Pro 14\" OLED" : style.deviceSize == .laptop16Oled ? "MacBook Pro 16\" OLED" : style.deviceSize == .duo ? "iPhone Duo" : style.deviceSize.watchFrameName ?? preview.deviceName
         let devices = deviceTracks.isEmpty ? device : "\(deviceTracks.filter { $0.lane == nil }.count + 1) Devices"
         // (Unsaved changes show as the dot in the window's close button, which keeps up with
         // every change; a word here only did when this summary happened to be rebuilt.)

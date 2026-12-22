@@ -24,6 +24,7 @@ public enum DeviceModels {
     private static let configured: Void = {
         if let folder { setDeviceModelFolder(path: folder.path) }
         AppleModels.prepare()
+        Hands.prepare()
     }()
 
     /// Tells the renderer where models are. Cheap after the first call.
@@ -82,8 +83,9 @@ extension DeviceSize {
         return [[3456, 2234], [1728, 1117]].contains(size) ? .laptop16Oled : .laptopOled
     }
 
-    /// A device that comes in its own finishes: an Android, iPhone 17, iPhone Air or the iMac.
-    public var hasOwnFinishes: Bool { isAndroid || [.iphone17, .air, .imac].contains(self) }
+    /// A device that comes in its own finishes (everything except iPhone Pro / Pro Max, which share
+    /// the standard iPhone Pro lineup).
+    public var hasOwnFinishes: Bool { isAndroid || isLaptop || isMonitor || isWatch || [.iphone17, .air, .duo].contains(self) }
 
     /// Any display on a stand: Studio Display (`.monitor`), Studio Display XDR, or the iMac.
     public var isMonitor: Bool { [.monitor, .monitorXdr, .imac].contains(self) }
@@ -92,10 +94,14 @@ extension DeviceSize {
     public var colors: [DeviceColor] {
         switch self {
         case .android, .pixelXl: [.obsidian, .porcelain, .moonstone, .jade]
-        case .galaxy: [.black, .cobaltViolet, .silverShadow, .white]
+        case .galaxy: [.black, .white, .skyBlue, .cobaltViolet, .silverShadow, .pinkGold]
         case .iphone17: [.lavender, .sage, .mistBlue, .white, .black]
         case .air: [.skyBlue, .lightGold, .cloudWhite, .spaceBlack]
-        case .laptop, .laptop16, .laptopOled, .laptop16Oled, .monitor, .monitorXdr: [.silver, .black]
+        case .duo: [.nightSky, .starWhite]
+        case .laptop, .laptop16, .laptopOled, .laptop16Oled: [.silver, .spaceBlack]
+        case .monitor, .monitorXdr: [.silver]
+        case .watch: [.jetBlack, .silver, .spaceGray, .roseGold]
+        case .watchUltra, .watchUltra4: [.naturalTitanium, .blackTitanium]
         case .imac: [.silver, .blue, .green, .yellow, .orange, .pink, .purple]
         default: [.silver, .black, .glacier, .burgundy]
         }
@@ -121,6 +127,17 @@ extension DeviceSize {
         }
     }
 
+    public var isWatch: Bool { watchFrameName != nil }
+
+    public var watchFrameName: String? {
+        switch self {
+        case .watch: "Apple Watch"
+        case .watchUltra: "Apple Watch Ultra"
+        case .watchUltra4: "Apple Watch Ultra 4"
+        default: nil
+        }
+    }
+
     /// The name of the drawn frame of it, for a display on a stand.
     public var displayFrameName: String? {
         switch self {
@@ -135,42 +152,70 @@ extension DeviceSize {
     /// dark one for a dark one (an older project's plain Android phone, silver or black, is a
     /// Pixel 10 Pro in Porcelain or Obsidian). Mirrors `DeviceSize::fit` in the renderer.
     public func fitting(_ color: DeviceColor) -> DeviceColor {
-        let light = [DeviceColor.silver, .porcelain, .silverShadow, .white, .lavender, .sage, .mistBlue, .skyBlue, .lightGold, .cloudWhite].contains(color)
+        let light: Set<DeviceColor> = [
+            .silver, .porcelain, .silverShadow, .white, .lavender, .sage, .mistBlue, .skyBlue,
+            .lightGold, .cloudWhite, .pinkGold, .starWhite, .roseGold, .naturalTitanium, .pink, .yellow, .green,
+        ]
+        let isLight = light.contains(color)
         switch self {
         case .android, .pixelXl:
             if colors.contains(color) { return color }
-            return [.glacier, .blue].contains(color) ? .moonstone : light ? .porcelain : .obsidian
+            if [.glacier, .blue, .skyBlue, .mistBlue].contains(color) { return .moonstone }
+            if [.sage, .green].contains(color) { return .jade }
+            return isLight ? .porcelain : .obsidian
         case .galaxy:
             if colors.contains(color) { return color }
-            return [.blue, .burgundy, .moonstone].contains(color) ? .cobaltViolet : light ? .silverShadow : .black
+            if [.blue, .glacier, .mistBlue, .moonstone].contains(color) { return .skyBlue }
+            if [.burgundy, .orange, .pink, .roseGold, .lightGold].contains(color) { return .pinkGold }
+            if [.purple, .lavender].contains(color) { return .cobaltViolet }
+            if [.cloudWhite, .porcelain, .starWhite].contains(color) { return .white }
+            return isLight ? .silverShadow : .black
         case .iphone17:
             if colors.contains(color) { return color }
-            if [.burgundy, .orange, .cobaltViolet].contains(color) { return .lavender }
+            if [.burgundy, .orange, .cobaltViolet, .purple, .pink, .pinkGold, .roseGold].contains(color) { return .lavender }
             if [.glacier, .blue, .moonstone, .skyBlue].contains(color) { return .mistBlue }
-            return color == .jade ? .sage : light ? .white : .black
+            if [.jade, .green].contains(color) { return .sage }
+            return isLight ? .white : .black
         case .air:
             if colors.contains(color) { return color }
-            if [.glacier, .blue, .mistBlue, .moonstone, .cobaltViolet].contains(color) { return .skyBlue }
-            if [.orange, .porcelain, .burgundy, .lavender].contains(color) { return .lightGold }
-            return light ? .cloudWhite : .spaceBlack
-        case .laptop, .laptop16, .laptopOled, .laptop16Oled, .monitor, .monitorXdr:
-            return light ? .silver : .black
+            if [.glacier, .blue, .mistBlue, .moonstone, .cobaltViolet, .purple].contains(color) { return .skyBlue }
+            if [.orange, .porcelain, .burgundy, .lavender, .yellow, .pink, .pinkGold, .roseGold, .naturalTitanium].contains(color) { return .lightGold }
+            return isLight ? .cloudWhite : .spaceBlack
+        case .duo:
+            if colors.contains(color) { return color }
+            return isLight ? .starWhite : .nightSky
+        case .laptop, .laptop16, .laptopOled, .laptop16Oled:
+            if colors.contains(color) { return color }
+            return isLight ? .silver : .spaceBlack
+        case .monitor, .monitorXdr:
+            return .silver
+        case .watch:
+            if colors.contains(color) { return color }
+            if [.burgundy, .orange, .pink, .pinkGold, .lightGold, .yellow].contains(color) { return .roseGold }
+            if [.moonstone, .silverShadow, .glacier, .nightSky, .blue].contains(color) { return .spaceGray }
+            return isLight ? .silver : .jetBlack
+        case .watchUltra, .watchUltra4:
+            if colors.contains(color) { return color }
+            if [.orange, .lightGold].contains(color) || isLight { return .naturalTitanium }
+            return .blackTitanium
         case .imac:
             if colors.contains(color) { return color }
             switch color {
-            case .glacier, .moonstone: return .blue
-            case .jade: return .green
-            case .cobaltViolet: return .purple
-            case .burgundy: return .pink
+            case .glacier, .moonstone, .mistBlue, .skyBlue, .nightSky: return .blue
+            case .jade, .sage: return .green
+            case .cobaltViolet, .lavender: return .purple
+            case .lightGold, .naturalTitanium: return .yellow
+            case .burgundy, .pinkGold, .roseGold: return .pink
             default: return .silver
             }
         default:
-            // The iPhone's six.
+            // The iPhone Pro finishes (preserving legacy Blue and Orange).
             switch color {
-            case .obsidian, .spaceBlack: return .black
-            case .porcelain, .silverShadow, .white, .lavender, .sage, .cloudWhite, .lightGold, .pink, .yellow: return .silver
+            case .obsidian, .spaceBlack, .nightSky, .jetBlack, .spaceGray, .blackTitanium: return .black
+            case .porcelain, .silverShadow, .white, .lavender, .sage, .cloudWhite, .lightGold, .pink, .yellow, .starWhite, .naturalTitanium: return .silver
             case .moonstone, .jade, .mistBlue, .skyBlue, .green: return .glacier
             case .cobaltViolet, .purple: return .blue
+            case .pinkGold, .roseGold: return .burgundy
             default: return color
             }
         }
@@ -210,7 +255,7 @@ extension DeviceSize {
 
     /// The phone a recording most likely came from, by its pixel size.
     /// - An iPhone Duo's inner (2007×2853; the Simulator records 2006×2852) or outer (1398×2034) display: `.duo`.
-    /// - A watch's small, nearly square screen: `.watch`, or at the larger watch's sizes `.watchUltra`.
+    /// - A watch's small, nearly square screen: `.watch`, `.watchUltra` or `.watchUltra4`.
     /// - An iPhone's exact size: the Air at its own 1260 × 2736, the Pro Max at 2700 pixels or
     ///   more on the long side (the larger phones record at 2778 or more, the others at 2622 or
     ///   less), the Pro otherwise. (The 17 records at the Pro's size, so it's only ever chosen.)
@@ -248,8 +293,13 @@ extension DeviceSize {
 
     public static func matching(pixels: CGSize) -> DeviceSize {
         if isDuo(pixels: pixels) { return .duo }
-        // (The larger watch's two sizes: 410×502 and 422×514.)
-        if isWatch(pixels: pixels) { return [410, 422].contains(Int(pixels.width.rounded())) ? .watchUltra : .watch }
+        if isWatch(pixels: pixels) {
+            switch (Int(pixels.width.rounded()), Int(pixels.height.rounded())) {
+            case (422, 514): return .watchUltra4
+            case (410, _), (422, _): return .watchUltra
+            default: return .watch
+            }
+        }
         let short = Int(min(pixels.width, pixels.height).rounded()), long = Int(max(pixels.width, pixels.height).rounded())
         let tall = short > 0 && Double(long) / Double(short) >= 1.9
         if !iPhoneScreens.contains([short, long]), let phone = androidScreens.first(where: { $0.1.contains([short, long]) }) { return phone.0 }

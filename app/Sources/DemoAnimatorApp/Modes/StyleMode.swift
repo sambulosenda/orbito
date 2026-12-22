@@ -47,12 +47,27 @@ struct LivePreviewBadge: View {
     }
 }
 
-/// The output formats, as the inspector's Canvas › Aspect Ratio lists them.
+/// The output formats, as the inspector's Canvas › Aspect Ratio and the Export sheet list them.
 enum OutputFormats {
     static let video: [(OutputAspect, String)] = [
-        (.landscape, "16:9 Landscape"), (.portrait, "9:16 Vertical"), (.social, "4:5 Feed"), (.square, "1:1 Square"),
+        (.landscape, "16:9 Landscape"),
+        (.ultrawide, "21:9 Cinema"),
+        (.classic, "4:3 Classic"),
+        (.photo, "3:2 Photo"),
+        (.portrait, "9:16 Vertical"),
+        (.social, "4:5 Feed"),
+        (.portrait34, "3:4 Portrait"),
+        (.portrait23, "2:3 Tall"),
+        (.square, "1:1 Square"),
     ]
     static let appStore: [(OutputAspect, String)] = [
-        (.appStore886, "App Preview 886×1920"), (.appStore1080, "App Preview 1080×1920"),
+        (.appStore886, "App Preview 886×1920"),
+        (.appStore1080, "App Preview 1080×1920"),
+        (.appStore1920x886, "App Preview 1920×886 (Landscape)"),
+    ]
+    static let appStoreScreenshots: [(OutputAspect, String)] = [
+        (.appStoreIPhone, "iPhone Screenshot 1290×2796"),
+        (.appStoreIPad, "iPad Screenshot 2064×2752"),
+        (.appStoreMac, "Mac Screenshot 2880×1800"),
     ]
 }

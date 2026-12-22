@@ -1,7 +1,8 @@
 #!/bin/bash
 # Builds app/Resources/AppleModels from Apple's own AR models on apple.com: the MacBook Pro (OLED)
-# and the iPhone 18 Pro and Pro Max (one file holds both, in four colours). Blender (export.py)
-# reads each .usdz, convert_laptop.py and convert_phone.py pose and pack them (format: common.py).
+# the iPhone 18 Pro and Pro Max (one file holds both, in four colours), the iPhone 17 and the
+# iPhone Air (one colour each, tinted by the engine). Blender (export.py) reads each .usdz,
+# convert_laptop.py, convert_phone.py and convert_iphone.py pose and pack them (format: common.py).
 # Needs Blender and a python3 with numpy and Pillow.  scripts/device-model/convert.sh [python3]
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -10,6 +11,8 @@ PY="${1:-python3}"
 BLENDER="${BLENDER:-/Applications/Blender.app/Contents/MacOS/Blender}"
 MAC="https://www.apple.com/105/media/us/macbook-pro/proled-xdr-display/2026/6d28dc1b-b32e-419e-8706-47639678b6da/ar/macbook-pro-14-in-space-black-variant.usdz"
 PHONE="https://www.apple.com/105/media/us/iphone-18-pro/2026/591df885-5ee2-4173-86e6-401021249f7c/ar/iphone-18-pro-e-sim.usdz"
+IPHONE17="https://www.apple.com/105/media/us/iphone-17/2025/b2c72de3-1cbc-4e24-b4d3-23c7abcec4ec/ar/iphone-17-e-sim.usdz"
+AIR="https://www.apple.com/105/media/us/iphone-air/2025/731189b1-a606-493f-afa4-7c766a8fd08d/ar/iphone-air-e-sim.usdz"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
 mkdir -p "$OUT" "$WORK/src" "$WORK/tex"
@@ -49,3 +52,12 @@ USDA
 done
 convert "$HERE/convert_phone.py" pro "$OUT/iphone-18-pro.bclm" "$WORK/tex" "${STEMS[@]}"
 convert "$HERE/convert_phone.py" max "$OUT/iphone-18-pro-max.bclm" "$WORK/tex" "${STEMS[@]}"
+
+for one in "17 iphone-17 $IPHONE17" "air iphone-air $AIR"; do
+    read -r which name url <<<"$one"
+    curl -fsSL -o "$WORK/src/$name.usdz" "$url"
+    mkdir -p "$WORK/$name-tex"
+    (cd "$WORK/$name-tex" && unzip -q "$WORK/src/$name.usdz")
+    export_usd "$WORK/src/$name.usdz" "$WORK/$name"
+    convert "$HERE/convert_iphone.py" "$which" "$OUT/$name.bclm" "$WORK/$name-tex" "$WORK/$name"
+done

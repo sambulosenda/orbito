@@ -13,6 +13,15 @@ pub(crate) struct MotionBlur {
     pub(crate) accum_pipe: wgpu::RenderPipeline,
 }
 
+/// Offscreen target for Fade transitions: draws the fading device opaquely with its own depth
+/// buffer (preventing 3D x-ray artifacts) and composites it over the scene at its opacity.
+pub(crate) struct FadePass {
+    pub(crate) color: wgpu::TextureView,
+    pub(crate) msaa: Option<wgpu::TextureView>,
+    pub(crate) depth: wgpu::TextureView,
+    pub(crate) comp_pipe: wgpu::RenderPipeline,
+}
+
 pub(crate) struct Dof {
     /// Per pixel: blur radius (px) and distance from the camera.
     coc: wgpu::TextureView,
@@ -282,6 +291,44 @@ impl Engine {
 
     pub(crate) fn post_pipe(&self, label: &str, fs: &str, format: wgpu::TextureFormat, blend: Option<wgpu::BlendState>) -> wgpu::RenderPipeline {
         fullscreen_pipeline(&self.device, &self.shader, &self.globals_layout, &self.video_layout, label, fs, format, blend)
+    }
+
+    pub(crate) fn make_fade(&self) -> FadePass {
+        let (w, h) = (self.cfg.width.max(1), self.cfg.height.max(1));
+        let size = wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 };
+        let msaa = (self.cfg.msaa > 1).then(|| {
+            self.device
+                .create_texture(&wgpu::TextureDescriptor {
+                    label: Some("fade msaa"),
+                    size,
+                    mip_level_count: 1,
+                    sample_count: self.cfg.msaa,
+                    dimension: wgpu::TextureDimension::D2,
+                    format: LINEAR,
+                    usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                    view_formats: &[],
+                })
+                .create_view(&Default::default())
+        });
+        let depth = self
+            .device
+            .create_texture(&wgpu::TextureDescriptor {
+                label: Some("fade depth"),
+                size,
+                mip_level_count: 1,
+                sample_count: self.cfg.msaa,
+                dimension: wgpu::TextureDimension::D2,
+                format: DEPTH,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+                view_formats: &[],
+            })
+            .create_view(&Default::default());
+        FadePass {
+            color: self.target("fade color", w, h, LINEAR),
+            msaa,
+            depth,
+            comp_pipe: self.post_pipe("fade composite", "fs_fade_comp", LINEAR, Some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING)),
+        }
     }
 
     pub(crate) fn make_motion_blur(&self) -> MotionBlur {

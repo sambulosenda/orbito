@@ -153,6 +153,16 @@ pub fn filled(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
     tessellate(outline)
 }
 
+/// Fine lettering on the black desktop keyboard. Keep the regular fallback
+/// for symbols outside SF and systems without Core Text.
+pub fn filled_light(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
+    #[cfg(target_os = "macos")]
+    if let Some(outline) = system::light().and_then(|sf| sf.set(text)) {
+        return tessellate(outline);
+    }
+    filled(text)
+}
+
 /// `text` set bold (a maker's wordmark), as `filled`; at the keys' weight where bold can't be had.
 pub fn filled_bold(text: &str) -> Option<(Vec<[f32; 2]>, Vec<u32>, f32)> {
     #[cfg(target_os = "macos")]
@@ -236,6 +246,11 @@ mod system {
         static FONT: OnceLock<Option<SystemFont>> = OnceLock::new();
         // Its weight axis at 440, between Regular and Medium, as keys are printed.
         FONT.get_or_init(|| make(440)).as_ref()
+    }
+
+    pub fn light() -> Option<&'static SystemFont> {
+        static FONT: OnceLock<Option<SystemFont>> = OnceLock::new();
+        FONT.get_or_init(|| make(320)).as_ref()
     }
 
     /// The same, bold (a maker's wordmark).

@@ -1,6 +1,6 @@
 export const SITE = {
   name: 'Bezelcut',
-  alternateName: 'Orbito',
+  alternateName: ['Bezelcut app', 'Bezelcut for Mac', 'Orbito'],
   url: 'https://bezelcut.com',
   version: '1.8.1',
   price: 49,
@@ -11,10 +11,14 @@ export const SITE = {
   polarCheckoutUrl: 'https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa',
   polarPortalUrl: 'https://polar.sh/screencraft/portal',
   productHuntUrl: 'https://www.producthunt.com/products/bezelcut',
+  linkedInUrl: 'https://www.linkedin.com/company/bezelcut/',
   productHuntCode: 'PRODUCTHUNT',
   productHuntEndsAt: '2026-12-25T08:00:00Z',
   copyrightYear: 2026,
 } as const;
+
+/** Profiles that are the same entity as the site, for search engines (schema.org sameAs). */
+export const SAME_AS = [SITE.productHuntUrl, SITE.linkedInUrl];
 
 export const NAV_LINKS = [
   { href: '/#features', homeHref: '#features', label: 'Features' },
@@ -51,6 +55,7 @@ export const FOOTER_LINKS = [
 
 export const FOOTER_GUIDES = [
   { href: '/app-store-preview-video', label: 'App Store previews' },
+  { href: '/iphone-duo-app-preview', label: 'iPhone Duo previews' },
   { href: '/tools/app-store-preview-checker', label: 'Preview checker' },
   { href: '/ios-simulator-demo-video', label: 'iOS Simulator' },
   { href: '/mcp-video-agent', label: 'MCP agent' },
@@ -134,10 +139,10 @@ export interface TemplateItem {
 }
 
 export const DESK_TEMPLATES: readonly TemplateItem[] = [
-  { name: 'Daylight Desk', slug: 'daylight-desk', desc: 'Pale oak against a plaster wall in morning light.' },
   { name: 'Obsidian Desk', slug: 'obsidian-desk', desc: 'Dark slate and black hardware under a warm pool of light.' },
+  { name: 'Daylight Desk', slug: 'daylight-desk', desc: 'Pale oak against a plaster wall in morning light.' },
   { name: 'Epic Concrete', slug: 'epic-concrete', desc: 'Concrete studio desk, cut between wide shots and close-ups.' },
-  { name: 'Warm Desk', slug: 'warm-desk', desc: 'Walnut desk, felt mat and lamp, paired with a Studio Display.' },
+  { name: 'Warm Desk', slug: 'warm-desk', desc: 'Walnut desk, felt mat and lamp against a slatted wall.' },
   { name: 'Golden Loft', slug: 'golden-loft', desc: 'Smoked oak at golden hour, with blind shadows across the wall.' },
 ];
 
@@ -157,8 +162,8 @@ export const EXPORT_SHAPES = [
     cssAspect: '16 / 9',
     ar: '1.7778',
     label: 'YouTube, web',
-    src: '/media/v3/fmt-16x9.mp4',
-    poster: '/media/v3/fmt-16x9.webp',
+    src: '/media/v4/fmt-16x9.mp4',
+    poster: '/media/v4/fmt-16x9.webp',
     width: 960,
     height: 540,
     ariaLabel: '16:9 widescreen video for YouTube and your website',
@@ -168,8 +173,8 @@ export const EXPORT_SHAPES = [
     cssAspect: '1',
     ar: '1',
     label: 'Square',
-    src: '/media/v3/fmt-1x1.mp4',
-    poster: '/media/v3/fmt-1x1.webp',
+    src: '/media/v4/fmt-1x1.mp4',
+    poster: '/media/v4/fmt-1x1.webp',
     width: 640,
     height: 640,
     ariaLabel: '1:1 square video for square social posts',
@@ -179,8 +184,8 @@ export const EXPORT_SHAPES = [
     cssAspect: '4 / 5',
     ar: '0.8',
     label: 'Feeds',
-    src: '/media/v3/fmt-4x5.mp4',
-    poster: '/media/v3/fmt-4x5.webp',
+    src: '/media/v4/fmt-4x5.mp4',
+    poster: '/media/v4/fmt-4x5.webp',
     width: 640,
     height: 800,
     ariaLabel: '4:5 vertical video for social feed posts',
@@ -190,8 +195,8 @@ export const EXPORT_SHAPES = [
     cssAspect: '9 / 16',
     ar: '0.5625',
     label: 'Reels, App Store',
-    src: '/media/v3/fmt-9x16.mp4',
-    poster: '/media/v3/fmt-9x16.webp',
+    src: '/media/v4/fmt-9x16.mp4',
+    poster: '/media/v4/fmt-9x16.webp',
     width: 540,
     height: 960,
     ariaLabel: '9:16 full vertical video for Reels and TikTok',
@@ -200,72 +205,61 @@ export const EXPORT_SHAPES = [
 
 export const DEVICE_TILES = [
   {
-    title: 'iPhone Duo.',
-    tone: 'Folds mid-take.',
-    cls: 'tile tile-7 tint-stage reveal',
-    src: '/media/v3/feat-duo.mp4',
-    poster: '/media/v3/feat-duo.webp',
-    ariaLabel: 'iPhone Duo on a grey studio floor: closed, its cover screen shows a music app playing a record; it opens to the record and its track list; then it closes',
+    label: 'Pixel & Galaxy',
+    title: 'Pixel & Galaxy,',
+    tone: 'real finishes.',
+    src: '/media/v4/pixel.mp4',
+    poster: '/media/v4/pixel.webp',
+    ariaLabel: 'A running app on a Pixel phone turning into place on a pale green studio floor',
   },
   {
-    title: 'Studio Display',
-    tone: 'XDR.',
-    cls: 'tile tile-5 tile-bleed tint-lilac reveal',
-    delay: 1,
-    src: '/media/v3/feat-xdr.mp4',
-    poster: '/media/v3/feat-xdr.webp',
-    ariaLabel: 'A music app for the Mac, browsing a wall of record sleeves, on a Studio Display XDR turning slowly on a lilac studio floor',
-  },
-  {
-    title: 'Apple Watch',
-    tone: 'in 3D.',
-    cls: 'tile tile-5 tint-lilac reveal',
-    src: '/media/v3/feat-watch.mp4',
-    poster: '/media/v3/feat-watch.webp',
-    ariaLabel: 'An Apple Watch Ultra turning slowly on a grey studio floor, its screen giving walking directions',
-  },
-  {
+    label: 'MacBook Pro',
     title: 'MacBook Pro',
     tone: 'that opens.',
-    cls: 'tile tile-7 tile-bleed tint-stage reveal',
-    delay: 1,
     src: '/media/v3/feat-laptop.mp4',
     poster: '/media/v3/feat-laptop.webp',
     ariaLabel: "A MacBook opening its lid on a grey studio floor, with Bezelcut's editor and timeline on screen",
   },
   {
+    label: 'Apple Watch',
+    title: 'Apple Watch',
+    tone: 'in 3D.',
+    src: '/media/v3/feat-watch.mp4',
+    poster: '/media/v3/feat-watch.webp',
+    ariaLabel: 'An Apple Watch Ultra turning slowly on a grey studio floor, its screen giving walking directions',
+  },
+  {
+    label: 'Studio Display',
+    title: 'Studio Display',
+    tone: 'XDR.',
+    src: '/media/v3/feat-xdr.mp4',
+    poster: '/media/v3/feat-xdr.webp',
+    ariaLabel: 'A music app for the Mac, browsing a wall of record sleeves, on a Studio Display XDR turning slowly on a lilac studio floor',
+  },
+  {
+    label: 'Mac windows',
+    title: 'Any Mac window,',
+    tone: 'floating.',
+    src: '/media/v3/mac-window.mp4',
+    poster: '/media/v3/mac-window.webp',
+    ariaLabel: "Bezelcut's own window floating on a grey studio floor, turning slowly",
+  },
+  {
+    label: 'Screen glow',
     title: 'Real depth',
     tone: 'and screen glow.',
-    cls: 'tile tile-6 tint-ink reveal',
+    dark: true,
     src: '/media/v3/feat-lens.mp4',
     poster: '/media/v3/feat-lens.webp',
     ariaLabel: 'A black iPhone showing a running app on a dark stage, with a soft floor reflection and an orange glow from its screen',
   },
   {
+    label: 'Motion blur',
     title: 'Fast moves',
     tone: 'blur like film.',
-    cls: 'tile tile-6 tint-stage reveal',
-    delay: 1,
     src: '/media/v3/feat-blur.mp4',
     poster: '/media/v3/feat-blur.webp',
     ariaLabel: 'A phone showing a quiz game, flipping twice over moving silver silk with motion blur on the fast part of the move',
-  },
-  {
-    title: 'Pixel & Galaxy,',
-    tone: 'real finishes.',
-    cls: 'tile tile-6 tint-lilac reveal',
-    src: '/media/v3/range-android.mp4',
-    poster: '/media/v3/range-android.webp',
-    ariaLabel: 'An app running on a black Pixel phone on a grey studio floor',
-  },
-  {
-    title: 'Any Mac window,',
-    tone: 'floating.',
-    cls: 'tile tile-6 tint-stage reveal',
-    delay: 1,
-    src: '/media/v3/mac-window.mp4',
-    poster: '/media/v3/mac-window.webp',
-    ariaLabel: "Bezelcut's own window floating on a grey studio floor, turning slowly",
   },
 ] as const;
 
@@ -282,7 +276,7 @@ export const KIT_COLUMNS = [
   {
     heading: 'Motion',
     items: [
-      { title: '39 spring motions', desc: 'Deterministic physics, zero keyframes' },
+      { title: '39 spring motions', desc: 'Weighted, natural moves with nothing to keyframe' },
       { title: 'Tap zooms', desc: 'Camera leads in before every tap' },
       { title: 'Pause cuts', desc: 'Dead waits trimmed, one Undo back' },
       { title: 'Fold & lid poses', desc: 'Key iPhone Duo folds and MacBook lids' },
@@ -303,9 +297,16 @@ export const KIT_COLUMNS = [
       { title: 'Titles & callouts', desc: 'Move clear of the device automatically' },
       { title: 'Local captions', desc: 'On-device speech transcription' },
       { title: 'Private info blur', desc: 'Emails, keys and cards hidden on Mac' },
-      { title: 'App Store checks', desc: '886×1920 and 15–30 s verified' },
+      { title: 'App Store checks', desc: 'Size and length checked before you upload' },
     ],
   },
+] as const;
+
+export const HOME_GUIDES = [
+  { img: '/media/v4/guide-preview.webp', href: '/app-store-preview-video', title: 'Make an App Store preview video', desc: 'Sizes, length and framing that App Store Connect accepts' },
+  { img: '/media/v4/guide-checker.webp', href: '/tools/app-store-preview-checker', title: 'Check a preview video', desc: 'Free, in your browser, with nothing uploaded' },
+  { img: '/media/v4/guide-duo.webp', href: '/iphone-duo-app-preview', title: 'Fit an iPhone Duo app preview', desc: 'Why 886×1920 matches neither screen, and what to do' },
+  { img: '/media/v4/guide-simulator.webp', href: '/ios-simulator-demo-video', title: 'Record the iOS Simulator', desc: 'Turn a Simulator take into a 3D demo, taps included' },
 ] as const;
 
 export const HOME_FAQS = [
@@ -354,6 +355,7 @@ export function softwareAppSchema(overrides: Record<string, unknown> = {}) {
     '@id': `${SITE.url}/#app`,
     name: SITE.name,
     url: `${SITE.url}/`,
+    sameAs: SAME_AS,
     softwareVersion: SITE.version,
     applicationCategory: 'MultimediaApplication',
     operatingSystem: 'macOS 14 or later (Apple silicon)',

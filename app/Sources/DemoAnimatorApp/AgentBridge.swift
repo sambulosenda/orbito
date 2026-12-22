@@ -221,6 +221,13 @@ final class AgentBridge {
         if let url = model.document?.fileURL { d["path"] = url.path }
         if model.input != nil {
             d["aspect"] = model.aspect.rawValue
+            if model.aspect == .custom {
+                d["custom_size"] = [model.customSize.width, model.customSize.height]
+            }
+            if let outer = model.outerVideo {
+                d["outer_video"] = outer.path
+                d["outer_video_offset"] = model.outerVideoOffset
+            }
             if let a = model.recordingAccent {
                 d["accent"] = String(format: "#%02X%02X%02X", Int((a.r * 255).rounded()), Int((a.g * 255).rounded()), Int((a.b * 255).rounded()))
             }

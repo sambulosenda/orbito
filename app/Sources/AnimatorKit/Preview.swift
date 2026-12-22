@@ -25,8 +25,6 @@ public final class PreviewController {
     public private(set) var error: String?
     /// Gradient colours picked from the video (shown as swatches; used by the auto background).
     public private(set) var palette: [Rgb] = []
-    /// Evenly spaced frames for the timeline.
-    public private(set) var filmstrip: [CGImage] = []
     /// A frame from the video, right way up, for preset thumbnails.
     public private(set) var poster: CGImage?
     /// Display size of the input video.
@@ -41,6 +39,7 @@ public final class PreviewController {
     @ObservationIgnored private var stageEdge = 1280
     @ObservationIgnored private var sharpen: Task<Void, Never>?
     @ObservationIgnored private var aspect = OutputAspect.landscape
+    @ObservationIgnored private var customSize = CustomExportSize()
     let layer = CALayer()
 
     private var player: AVPlayer?
@@ -65,11 +64,18 @@ public final class PreviewController {
     private var edits: EditList?
     private var crop = CropSettings()
     private var censors: [CensorRegion] = []
+    private var screenChrome = ScreenChrome()
+    private var handSpans: [HandSpan] = []
     private var cards = CardSettings()
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
     /// The loaded video has a sound track.
     public private(set) var hasRecordingAudio = false
+    /// Peak levels of the loaded recording's audio (40 per edited second), for the video bar's waveform.
+    public private(set) var recordingAudioPeaks: [Float] = []
+    /// True once `recordingAudioPeaks` contains audible sound (suppresses flat silent tracks).
+    public private(set) var hasAudibleRecordingAudio = false
+    @ObservationIgnored private var waveformTask: Task<Void, Never>?
     private var backgroundChoice: BackgroundChoice = .auto
     /// Frames of a video background, looped from the trim start (as exported).
     @ObservationIgnored private var backgroundVideo: LoopingFrameSource?
@@ -81,10 +87,6 @@ public final class PreviewController {
     // MARK: Multi-device & mid-clip rotation
     /// Duration of the primary recording/still alone (before extra device tracks extend the timeline).
     public private(set) var primaryDuration: Double = 0
-    /// Filmstrips for extra device tracks (by track id), for drawing secondary video lanes.
-    public private(set) var extraFilmstrips: [UUID: [CGImage]] = [:]
-    /// Posters for extra device tracks (by track id).
-    public private(set) var extraPosters: [UUID: CGImage] = [:]
     /// "Phone" or "Tablet" for each loaded extra device track.
     public private(set) var extraDeviceNames: [UUID: String] = [:]
     /// Media lengths of loaded extra device tracks.
@@ -157,8 +159,9 @@ public final class PreviewController {
     }
 
     /// Resizes the preview to the export aspect, with a long edge of at most `longEdge` px.
-    public func setAspect(_ aspect: OutputAspect) {
+    public func setAspect(_ aspect: OutputAspect, customSize: CustomExportSize? = nil) {
         self.aspect = aspect
+        if let customSize { self.customSize = customSize.clamped }
         resize()
     }
 
@@ -198,7 +201,7 @@ public final class PreviewController {
     }
 
     private func resize() {
-        let full = aspect.size(.hd1080)
+        let full = aspect.size(.hd1080, custom: customSize)
         // (Up to 1280 px an aspect smaller than that is drawn at its own size, as before.)
         let scale = min(1.0, 1280.0 / Double(max(full.width, full.height))) * Double(longEdge) / 1280
         let w = Int((Double(full.width) * scale / 2).rounded()) * 2
@@ -342,11 +345,14 @@ public final class PreviewController {
             self.palette = [top, bottom]
             self.videoSize = CGSize(width: media.poster.width, height: media.poster.height)
             if let endObserver { NotificationCenter.default.removeObserver(endObserver) }
+            waveformTask?.cancel()
+            waveformTask = nil
             self.player = nil
             self.videoOutput = nil
             switch media.kind {
             case .still(let image):
-                self.filmstrip = [CropSettings.turn(image, by: media.extraTurns)]
+                self.recordingAudioPeaks = []
+                self.hasAudibleRecordingAudio = false
                 self.lastInput = makeIOSurfaceBuffer(from: image)
             case .video(let asset, let track):
                 let (size, transform, fps) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
@@ -354,9 +360,10 @@ public final class PreviewController {
                 let shown = size.applying(transform)
                 self.videoSize = media.extraTurns % 2 == 1 ? CGSize(width: abs(shown.height), height: abs(shown.width))
                     : CGSize(width: abs(shown.width), height: abs(shown.height))
-                // After an edit, keep the old frames on screen until the new ones are ready.
-                if resume == nil { self.filmstrip = [] }
-                Task { self.filmstrip = await Self.makeFilmstrip(asset, duration: media.duration).map { CropSettings.turn($0, by: media.extraTurns) } }
+                if resume == nil {
+                    self.recordingAudioPeaks = []
+                    self.hasAudibleRecordingAudio = false
+                }
                 let item = AVPlayerItem(asset: asset)
                 let output = AVPlayerItemVideoOutput(pixelBufferAttributes: ioSurfaceBGRAAttributes)
                 item.add(output)
@@ -371,6 +378,17 @@ public final class PreviewController {
             }
             if case .video(let asset, _) = media.kind {
                 self.hasRecordingAudio = !((try? await asset.loadTracks(withMediaType: .audio)) ?? []).isEmpty
+                if self.hasRecordingAudio {
+                    waveformTask = Task { [weak self] in
+                        let peaks = await AudioWaveform.peaks(asset)
+                        guard !Task.isCancelled, let self else { return }
+                        self.recordingAudioPeaks = peaks
+                        self.hasAudibleRecordingAudio = peaks.contains { $0 > 0.005 }
+                    }
+                } else {
+                    self.recordingAudioPeaks = []
+                    self.hasAudibleRecordingAudio = false
+                }
             } else {
                 self.hasRecordingAudio = false
             }
@@ -436,10 +454,14 @@ public final class PreviewController {
             media = new
             poster = new.poster
             if (new.extraTurns + old.extraTurns) % 2 == 1 { videoSize = CGSize(width: videoSize.height, height: videoSize.width) }
-            let by = (new.extraTurns + 4 - old.extraTurns) % 4
-            filmstrip = filmstrip.map { CropSettings.turn($0, by: by) }
         }
         try? makeRenderer()
+        renderCurrent()
+    }
+
+    public func setHandSpans(_ spans: [HandSpan]) {
+        handSpans = spans
+        renderer?.setHandSpans(spans: spans)
         renderCurrent()
     }
 
@@ -858,8 +880,6 @@ public final class PreviewController {
         for (id, st) in extraStates where !keepIDs.contains(id) {
             st.player?.pause()
             extraStates.removeValue(forKey: id)
-            extraFilmstrips.removeValue(forKey: id)
-            extraPosters.removeValue(forKey: id)
             extraDeviceNames.removeValue(forKey: id)
             extraMediaDurations.removeValue(forKey: id)
         }
@@ -878,18 +898,8 @@ public final class PreviewController {
                 let state = ExtraTrackState(url: url, media: loaded)
                 state.edits = edits
                 self.extraStates[id] = state
-                self.extraPosters[id] = loaded.poster
                 self.extraDeviceNames[id] = loaded.deviceName
                 self.extraMediaDurations[id] = loaded.duration
-                if case .video(let asset, _) = loaded.kind {
-                    Task {
-                        let strip = await Self.makeFilmstrip(asset, duration: loaded.duration)
-                        guard self.extraStates[id] === state else { return }
-                        self.extraFilmstrips[id] = strip
-                    }
-                } else {
-                    self.extraFilmstrips[id] = [loaded.poster]
-                }
                 self.updateSceneDuration()
                 self.pushExtraDevices()
                 self.syncExtraPlayers(to: self.time)
@@ -1008,6 +1018,22 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    public func setScreenChrome(_ chrome: ScreenChrome) {
+        guard chrome != screenChrome else { return }
+        screenChrome = chrome
+        pushScreenChrome()
+        renderCurrent()
+    }
+
+    private func pushScreenChrome() {
+        guard let renderer, let media else { return }
+        if let rendered = ChromeRenderer.render(screenChrome, screenAspect: media.displayAspect, poster: media.poster) {
+            renderer.setScreenChrome(width: rendered.width, height: rendered.height, rgba: rendered.rgba, contentRect: rendered.contentRect)
+        } else {
+            renderer.setScreenChrome(width: 0, height: 0, rgba: Data(), contentRect: [0, 0, 1, 1])
+        }
+    }
+
     private func makeRenderer() throws {
         guard let media else { return }
         DeviceModels.configure()
@@ -1031,6 +1057,8 @@ public final class PreviewController {
                                       posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
         pushExtraDevices()
         renderer?.setCensors(regions: censors)
+        pushScreenChrome()
+        renderer?.setHandSpans(spans: handSpans)
         if let renderer, environment != nil { EnvironmentPicture.apply(environment, to: renderer) }
     }
 
@@ -1378,24 +1406,6 @@ public final class PreviewController {
 }
 
 extension PreviewController {
-    static func makeFilmstrip(_ asset: AVAsset, duration: Double, count: Int? = nil) async -> [CGImage] {
-        // About two frames a second, so a zoomed timeline still shows distinct frames.
-        let count = count ?? min(60, max(14, Int(duration * 2)))
-        let gen = AVAssetImageGenerator(asset: asset)
-        gen.appliesPreferredTrackTransform = true
-        gen.maximumSize = CGSize(width: 120, height: 120)
-        gen.requestedTimeToleranceBefore = CMTime(seconds: 0.2, preferredTimescale: 600)
-        gen.requestedTimeToleranceAfter = CMTime(seconds: 0.2, preferredTimescale: 600)
-        let times = (0..<count).map { CMTime(seconds: duration * (Double($0) + 0.5) / Double(count), preferredTimescale: 600) }
-        // One batch request: the generator decodes in order instead of seeking per frame.
-        func key(_ t: CMTime) -> Int { Int((t.seconds * 1000).rounded()) }
-        var byTime: [Int: CGImage] = [:]
-        for await result in gen.images(for: times) {
-            if let img = try? result.image { byTime[key(result.requestedTime)] = img }
-        }
-        return times.compactMap { byTime[key($0)] }
-    }
-
     /// The most recent preview frame as an image (debug snapshots).
     public func lastFrameImage() -> CGImage? {
         guard let pb = lastOutput else { return nil }

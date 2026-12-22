@@ -102,16 +102,26 @@ final class AppModel {
     @ObservationIgnored var privacyScan = 0
     var aspect: OutputAspect = .landscape {
         didSet {
-            preview.setAspect(aspect)
+            preview.setAspect(aspect, customSize: customSize)
             // The resting size follows the shape, unless it has been set by hand or by a framing
             // (and not while a project or an undo step is being put back: that brings its own size).
-            if !restoring, abs(style.deviceScale - Self.restingScale(for: oldValue)) < 0.001 {
-                style.deviceScale = Self.restingScale(for: aspect)
+            if !restoring, abs(style.deviceScale - Self.restingScale(for: oldValue, custom: customSize)) < 0.001 {
+                style.deviceScale = Self.restingScale(for: aspect, custom: customSize)
             }
             // App Store Connect only accepts H.264 at 30 fps previews.
             if aspect.isAppStore { codec = .h264; fps = 30; tenBit = false }
             // Titles and captions follow a shape chosen by hand into the part of it that shows.
             if !restoring, aspect != oldValue { shapeChanged() }
+        }
+    }
+    var customSize = CustomExportSize() {
+        didSet {
+            let clamped = customSize.clamped
+            if clamped != customSize { customSize = clamped; return }
+            if aspect == .custom {
+                preview.setAspect(aspect, customSize: customSize)
+                exportURL = nil
+            }
         }
     }
     var backgroundMode: BackgroundMode = .auto { didSet { pushBackground() } }
@@ -121,6 +131,8 @@ final class AppModel {
     var backgroundVideo: URL? { didSet { pushBackground() } }
     /// A picture lighting the device in place of the studio (Scene › Studio Light).
     var environmentImage: URL? { didSet { preview.setEnvironment(environmentImage) } }
+    /// On-screen UI chrome (iOS status bar, browser frame, macOS menu bar, dock, desktop padding).
+    var screenChrome = ScreenChrome() { didSet { preview.setScreenChrome(screenChrome) } }
     /// The pre-rendered scene the recordings play in, in place of the 3D devices (Scene ›
     /// Rendered Scene). Nil: the devices.
     var scene: SceneChoice? {
@@ -132,11 +144,13 @@ final class AppModel {
     }
     /// The device's resting size for an output shape. A wide frame takes a larger phone: at the
     /// usual 78% of the height, most of a 16:9 picture is backdrop.
-    nonisolated static func restingScale(for aspect: OutputAspect) -> Float { aspect == .landscape ? 0.9 : defaultStyle.deviceScale }
+    nonisolated static func restingScale(for aspect: OutputAspect, custom: CustomExportSize? = nil) -> Float {
+        aspect.isWide(custom: custom) ? 0.9 : defaultStyle.deviceScale
+    }
     /// The style a project starts from (and Reset All Styling returns to) at the current shape.
     var restingStyle: Style {
         var s = Self.startingStyle
-        s.deviceScale = Self.restingScale(for: aspect)
+        s.deviceScale = Self.restingScale(for: aspect, custom: customSize)
         return s
     }
     /// The look a recording starts with. The device's back carries its maker's mark, as a real
@@ -222,6 +236,8 @@ final class AppModel {
     var activeLayout: MultiDeviceLayout? = nil
     /// Blurred areas, in recording time.
     var censors: [Censor] = [] { didSet { pushCensors() } }
+    /// The times a hand is in the picture for, in recording time; none: throughout.
+    var hands: [HandClip] = [] { didSet { pushHands() } }
     var scanningPrivacy = false
     var privacyStatus = ""
     /// When redrawing, the zoom move to update (nil: add a new one).
@@ -358,7 +374,7 @@ final class AppModel {
     var canvasDragging = false
     /// Auto-direct suggestions the user dismissed (keys from `suggestionKey`), for this recording.
     var dismissedSuggestions: Set<Int> = []
-    /// While skimming the filmstrip: where the playhead really is (the preview shows the skimmed frame).
+    /// While skimming the video track: where the playhead really is (the preview shows the skimmed frame).
     var skimAnchor: Double?
     @ObservationIgnored var skimWasPlaying = false
     /// The title being typed into on the canvas (double-click a title).
@@ -406,15 +422,42 @@ final class AppModel {
         }
     }
 
+    @ObservationIgnored private var previewingDeskLayout = false
+
+    private func restoreDeskLayout() {
+        guard previewingDeskLayout else { return }
+        preview.setPrimaryPlacement(primaryPlacement)
+        preview.setPrimaryVisibleEnd(primaryVisibleEnd)
+        preview.setExtraTracks(extraTracks)
+        previewingDeskLayout = false
+    }
+
     /// Shows `template` on the canvas without changing the project: its look, motion, where the
     /// device rests, its headline and (for a headline template) no zooms, played from the start.
     /// nil puts the project back. The output shape, the ending and the cards aren't previewed.
     func previewTemplate(_ template: Template?) {
         guard input != nil else { return }
+        restoreDeskLayout()
         if let template {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = template.name
-            preview.setStyle(template.style(from: style, aspect: aspect, wideDevice: deviceIsWide))
+            var shown = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
+            if template.choreography == .ecosystemDesk, hasMultipleDevices {
+                // Preview the same physical layout as Apply without retiming the project on hover.
+                var placement = primaryPlacement
+                var rows = deviceTracks.filter { $0.lane == nil }
+                let end = MultiDeviceLayout.ecosystemDesk.apply(primaryDuration: preview.primaryDuration,
+                    primaryStyle: &shown, primaryPlacement: &placement, tracks: &rows)
+                preview.setPrimaryPlacement(placement)
+                preview.setPrimaryVisibleEnd(end)
+                preview.setExtraTracks(extraTracks.map { original in
+                    var track = original
+                    if let placed = rows.first(where: { $0.id == original.row }) { track.takeDevice(of: placed) }
+                    return track
+                })
+                previewingDeskLayout = true
+            }
+            preview.setStyle(shown)
             let choice: BackgroundChoice
             switch (template.builtInLook?.background, template.builtInLook?.colors) {
             case (.solid, let c?): choice = .solid(c.0)
@@ -425,7 +468,7 @@ final class AppModel {
             preview.setMotion(template.motion)
             preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
                                               wideDevice: deviceIsWide), cards: cards)
-            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, trimStart: preview.trimStart))
+            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
             livePreviewName = nil
@@ -441,6 +484,7 @@ final class AppModel {
 
     /// A previewed template is being applied: no jump back to where the playhead was on leaving the card.
     func endTemplatePreview() {
+        restoreDeskLayout()
         hoverResume = nil
         livePreviewName = nil
     }
@@ -576,7 +620,7 @@ final class AppModel {
 
     // MARK: Skimming
 
-    /// Whether hovering over the filmstrip shows the frame there (S turns it off and on).
+    /// Whether hovering over the video track shows the frame there (S turns it off and on).
     var skimming: Bool = UserDefaults.standard.object(forKey: "timelineSkimming") as? Bool ?? true {
         didSet { UserDefaults.standard.set(skimming, forKey: "timelineSkimming") }
     }
@@ -584,7 +628,7 @@ final class AppModel {
     func toggleSkimming() {
         skimming.toggle()
         if !skimming { skim(to: nil) }
-        notify(skimming ? "Skimming on: hover the filmstrip to see each frame" : "Skimming off")
+        notify(skimming ? "Skimming on: hover the video track to see each frame" : "Skimming off")
     }
 
     /// Shows the frame at `t` without moving the playhead; nil goes back to the playhead. Not while
@@ -628,6 +672,33 @@ final class AppModel {
     var gifWidth = 800
     /// PNG: true captures the frame at the playhead instead of the final pose.
     var stillAtPlayhead = false
+    /// Range export (when on, exports only `exportRangeStart...exportRangeEnd` of the output).
+    var exportRangeEnabled = false
+    var exportRangeStart: Double = 0
+    var exportRangeEnd: Double = 0
+
+    /// The selected export range clamped to the output's length.
+    var clampedExportRange: ClosedRange<Double> {
+        let total = max(0.1, preview.outputLength)
+        let lo = min(max(0, exportRangeStart), max(0, total - 0.1))
+        let hi = min(max(lo + 0.1, exportRangeEnd > 0 ? exportRangeEnd : total), total)
+        return lo...hi
+    }
+
+    /// Output length being exported in single-file mode (full output, or the chosen range).
+    var exportDuration: Double {
+        guard exportRangeEnabled && outputKind != .png else { return preview.outputLength }
+        let r = clampedExportRange
+        return max(0.1, r.upperBound - r.lowerBound)
+    }
+
+    func prepareExportRange() {
+        let total = max(0.1, preview.outputLength)
+        if exportRangeEnd <= exportRangeStart + 0.05 || exportRangeEnd > total + 0.05 {
+            exportRangeStart = 0
+            exportRangeEnd = total
+        }
+    }
     var codec: OutputCodec = .hevc {
         // ProRes goes in a .mov, the others in an .mp4: a chosen file keeps its place and name.
         didSet { if let url = exportURL, url.pathExtension != codec.fileExtension { exportURL = url.deletingPathExtension().appendingPathExtension(codec.fileExtension) } }
@@ -855,11 +926,12 @@ final class AppModel {
             }
             sourceDuration = clips.count > 1 ? Footage(clips).duration
                 : ((try? await AVURLAsset(url: clips[0].url).load(.duration).seconds) ?? preview.primaryDuration)
-            restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect, backgroundMode: file.backgroundMode,
+            restore(Snapshot(clips: clips, motion: file.motion, aspect: file.aspect,
+                             customSize: file.customSize ?? CustomExportSize(), backgroundMode: file.backgroundMode,
                              color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
                              backgroundVideo: file.backgroundVideo,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
-                             shots: file.shots, crop: file.crop, censors: file.censors, touches: file.touches,
+                             shots: file.shots, crop: file.crop, censors: file.censors, hands: file.hands ?? [], touches: file.touches,
                              edits: file.edits, trim: trim(start: file.trimStart, end: file.trimEnd),
                              extraTracks: file.extraTracks ?? [],
                              primaryPlacement: file.primaryPlacement ?? PrimaryPlacement(),
@@ -871,6 +943,7 @@ final class AppModel {
                              captions: file.captions ?? CaptionTrack(),
                              offLanes: Set(file.offLanes ?? []),
                              environmentImage: file.environmentImage,
+                             screenChrome: file.screenChrome ?? ScreenChrome(),
                              callouts: file.callouts ?? [], scene: file.scene))
             lockedLanes = Set(file.lockedLanes ?? [])
             lockedDeviceTracks = Set(file.lockedDeviceTracks ?? [])
@@ -907,11 +980,11 @@ final class AppModel {
 
     func outputSize() -> (width: Int, height: Int) {
         if outputKind == .gif {
-            let full = aspect.size(.hd1080)
+            let full = aspect.size(.hd1080, custom: customSize)
             let w = min(gifWidth, full.width)
             return (w, Int((Double(w) * Double(full.height) / Double(full.width) / 2).rounded()) * 2)
         }
-        return aspect.size(quality)
+        return aspect.size(quality, custom: customSize)
     }
 
     /// Rough file size for a destination preset at the current trim.
@@ -931,13 +1004,13 @@ final class AppModel {
 
     /// Share mode: shows a destination's shape on the canvas; nil goes back to the project's.
     func previewDestination(_ spec: ExportPresetSpec?) {
-        preview.setAspect(spec?.aspect ?? aspect)
+        preview.setAspect(spec?.aspect ?? aspect, customSize: customSize)
     }
 
     /// Rough output size from the encoder bitrate.
     func estimatedBytes() -> Double {
         let (w, h) = outputSize()
-        let seconds = preview.outputLength
+        let seconds = exportDuration
         switch outputKind {
         case .png: return Double(w * h) * 1.2
         case .gif: return min(15_000_000, Double(w * h * gifFPS) * seconds * 0.18)

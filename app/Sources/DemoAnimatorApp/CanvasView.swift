@@ -9,8 +9,6 @@ struct CanvasView: View {
     /// Style mode shows the canvas on its own; Edit mode adds the timeline under it.
     private let showsTimeline: Bool
     @State private var dropTargeted = false
-    /// The canvas column's height, preview and timeline together: the timeline takes at most part of it.
-    @State private var columnHeight: CGFloat = 0
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     /// The preview is owned by the model; observe it directly for its per-frame state.
@@ -20,6 +18,7 @@ struct CanvasView: View {
     }
 
     var body: some View {
+        GeometryReader { col in
         VStack(spacing: 0) {
             ZStack {
                 // A dark neutral stage in both appearances, like a viewer in a video editor.
@@ -185,13 +184,15 @@ struct CanvasView: View {
             } isTargeted: { dropTargeted = $0 }
 
             if model.input != nil && showsTimeline {
-                TimelinePanel(preview: preview, available: columnHeight)
+                TimelinePanel(preview: preview, available: col.size.height)
+                    .zIndex(1)
             } else if model.input != nil {
                 // Style and Share have no timeline: a way to play and to look through the video.
                 PlaybackBar(preview: preview)
             }
         }
-        .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { columnHeight = $0 }
+        .frame(width: col.size.width, height: col.size.height)
+        }
     }
 }
 
@@ -583,13 +584,14 @@ struct SafeZones: View {
 
     /// The covered parts of a video of this format, as fractions of its height.
     static func bands(_ aspect: OutputAspect) -> (top: CGFloat, bottom: CGFloat) {
-        aspect == .portrait || aspect == .social ? (0.10, 0.20) : (0.06, 0.08)
+        let vertical = aspect == .portrait || aspect == .social || aspect == .portrait34 || aspect == .portrait23
+        return vertical ? (0.10, 0.20) : (0.06, 0.08)
     }
 
     var body: some View {
         GeometryReader { geo in
             let h = geo.size.height
-            let vertical = aspect == .portrait || aspect == .social
+            let vertical = aspect == .portrait || aspect == .social || aspect == .portrait34 || aspect == .portrait23
             let bands = Self.bands(aspect)
             VStack(spacing: 0) {
                 band("Platform UI").frame(height: h * bands.top)
@@ -699,13 +701,13 @@ struct EmptyStage: View {
     }
 
     private var size: (width: Int, height: Int) {
-        let (w, h) = model.aspect.size(.hd1080)
+        let (w, h) = model.aspect.size(.hd1080, custom: model.customSize)
         let scale = 900.0 / Double(max(w, h))
         return (Int(Double(w) * scale), Int(Double(h) * scale))
     }
 
     var body: some View {
-        let key = "\(model.style)|\(model.aspect)|\(palette)"
+        let key = "\(model.style)|\(model.aspect)|\(model.customSize)|\(palette)"
         // (A Color, not a Group: an empty Group has no view for the task to run on.)
         ZStack {
             Color.clear

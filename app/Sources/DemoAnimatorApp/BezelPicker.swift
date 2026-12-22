@@ -53,18 +53,24 @@ struct BezelPicker: View {
         .onReceive(NotificationCenter.default.publisher(for: .bezelsChanged)) { _ in devices = Bezels.devices() }
     }
 
-    /// Shows `b`. An Android phone's frame, an iPhone 17's or an Air's, or a display's, picks that
-    /// device and finish for the Realistic look too; a Pro's, over an iPhone 17 or an Air, the Pro.
+    /// Shows `b`. A built-in frame picks its matching device and finish for the Realistic look too.
     private func use(_ b: Bezels.Bezel) {
         model.style.deviceModel = Bezels.modelID(b)
-        let named: [DeviceSize] = [.iphone17, .air, .android, .pixelXl, .galaxy, .monitor, .monitorXdr, .imac]
-        if let size = named.first(where: { ($0.phoneFrameName ?? $0.displayFrameName) == b.device }) {
+        let named: [DeviceSize] = [.iphone17, .air, .android, .pixelXl, .galaxy, .monitor, .monitorXdr, .imac, .watch, .watchUltra, .watchUltra4]
+        if let size = named.first(where: { ($0.phoneFrameName ?? $0.displayFrameName ?? $0.watchFrameName) == b.device }) {
+            model.style.deviceSize = size
+            model.style.deviceColor = size.colors.first { $0.title == b.color } ?? size.fitting(model.style.deviceColor)
+        } else if b.device.hasPrefix("iPhone Duo") {
+            model.style.deviceSize = .duo
+            model.style.deviceColor = DeviceSize.duo.colors.first { $0.title == b.color } ?? DeviceSize.duo.fitting(model.style.deviceColor)
+        } else if b.device.hasPrefix("MacBook Pro") {
+            let size: DeviceSize = model.style.deviceSize.isLaptop ? model.style.deviceSize : (b.device.contains("OLED") ? .laptopOled : .laptop)
             model.style.deviceSize = size
             model.style.deviceColor = size.colors.first { $0.title == b.color } ?? size.fitting(model.style.deviceColor)
         } else if [.iphone17, .air].contains(model.style.deviceSize), b.isBuiltIn, b.device.hasPrefix("iPhone 18 Pro") {
             let size: DeviceSize = b.device.hasSuffix("Max") ? .proMax : .pro
             model.style.deviceSize = size
-            model.style.deviceColor = size.fitting(model.style.deviceColor)
+            model.style.deviceColor = size.colors.first { $0.title == b.color } ?? size.fitting(model.style.deviceColor)
         }
     }
 }

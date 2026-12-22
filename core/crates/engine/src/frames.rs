@@ -40,10 +40,11 @@ pub enum FrameKind {
     MonitorXdr,
     Watch,
     WatchUltra,
+    WatchUltra4,
 }
 
 impl FrameKind {
-    pub const ALL: [FrameKind; 18] = [
+    pub const ALL: [FrameKind; 19] = [
         FrameKind::Phone,
         FrameKind::PhoneMax,
         FrameKind::Iphone17,
@@ -62,6 +63,7 @@ impl FrameKind {
         FrameKind::MonitorXdr,
         FrameKind::Watch,
         FrameKind::WatchUltra,
+        FrameKind::WatchUltra4,
     ];
 
     /// What a project keeps (in `frame:<slug>/<colour>[/landscape]`).
@@ -85,6 +87,7 @@ impl FrameKind {
             FrameKind::MonitorXdr => "studio-display-xdr",
             FrameKind::Watch => "apple-watch",
             FrameKind::WatchUltra => "apple-watch-ultra",
+            FrameKind::WatchUltra4 => "apple-watch-ultra-4",
         }
     }
 
@@ -110,6 +113,7 @@ impl FrameKind {
             FrameKind::MonitorXdr => "Studio Display XDR",
             FrameKind::Watch => "Apple Watch",
             FrameKind::WatchUltra => "Apple Watch Ultra",
+            FrameKind::WatchUltra4 => "Apple Watch Ultra 4",
         }
     }
 
@@ -120,7 +124,7 @@ impl FrameKind {
             FrameKind::Android | FrameKind::PixelXl | FrameKind::Galaxy => "Android",
             FrameKind::Tablet11 | FrameKind::Tablet13 => "iPad",
             FrameKind::Laptop | FrameKind::LaptopOled | FrameKind::Desktop | FrameKind::Monitor | FrameKind::MonitorXdr => "Mac",
-            FrameKind::Watch | FrameKind::WatchUltra => "Watch",
+            FrameKind::Watch | FrameKind::WatchUltra | FrameKind::WatchUltra4 => "Watch",
         }
     }
 
@@ -132,13 +136,12 @@ impl FrameKind {
             FrameKind::Air => &["Sky Blue", "Light Gold", "Cloud White", "Space Black"],
             FrameKind::DuoInner | FrameKind::DuoOuter => &["Night Sky", "Star White"],
             FrameKind::Android | FrameKind::PixelXl => &["Obsidian", "Porcelain", "Moonstone", "Jade"],
-            FrameKind::Galaxy => &["Black", "Cobalt Violet", "Silver Shadow", "White"],
+            FrameKind::Galaxy => &["Black", "White", "Sky Blue", "Cobalt Violet", "Silver Shadow", "Pink Gold"],
             FrameKind::Tablet11 | FrameKind::Tablet13 | FrameKind::Laptop | FrameKind::LaptopOled => &["Silver", "Space Black"],
             FrameKind::Desktop => &["Silver", "Blue", "Green", "Yellow", "Orange", "Pink", "Purple"],
-            FrameKind::Monitor => &["Silver"],
-            FrameKind::MonitorXdr => &["Silver", "Black"],
-            FrameKind::Watch => &["Jet Black", "Silver"],
-            FrameKind::WatchUltra => &["Natural", "Black"],
+            FrameKind::Monitor | FrameKind::MonitorXdr => &["Silver"],
+            FrameKind::Watch => &["Jet Black", "Silver", "Space Gray", "Rose Gold"],
+            FrameKind::WatchUltra | FrameKind::WatchUltra4 => &["Natural Titanium", "Black Titanium"],
         }
     }
 
@@ -179,7 +182,7 @@ impl FrameKind {
             FrameKind::MonitorXdr => Layout { w: 5388.0, h: 4600.0, hole: [134.0, 134.0, 5120.0, 2880.0], corner: 0.0 },
             // A band above and below the case, a crown at its right.
             FrameKind::Watch => Layout { w: 520.0, h: 800.0, hole: [73.0, 177.0, 374.0, 446.0], corner: 92.0 },
-            FrameKind::WatchUltra => Layout { w: 620.0, h: 940.0, hole: [99.0, 213.0, 422.0, 514.0], corner: 113.0 },
+            FrameKind::WatchUltra | FrameKind::WatchUltra4 => Layout { w: 620.0, h: 940.0, hole: [99.0, 213.0, 422.0, 514.0], corner: 113.0 },
         }
     }
 }
@@ -203,10 +206,13 @@ pub fn parse_model_id(id: &str) -> Option<(FrameKind, &'static str, bool)> {
     // The plain Android phone, before there were real ones: a Pixel 10 Pro now.
     let legacy = slug == "android-phone";
     let kind = if legacy { FrameKind::Android } else { FrameKind::ALL.into_iter().find(|k| k.slug() == slug)? };
-    let wanted = match parts.next()? {
-        "black" if legacy => "obsidian",
-        "silver" if legacy => "porcelain",
-        w => w,
+    let wanted = match (kind, parts.next()?) {
+        (_, "black") if legacy => "obsidian",
+        (_, "silver") if legacy => "porcelain",
+        (FrameKind::MonitorXdr, "black") => "silver",
+        (FrameKind::WatchUltra, "natural") => "natural-titanium",
+        (FrameKind::WatchUltra, "black") => "black-titanium",
+        (_, w) => w,
     };
     let color = *kind.colors().iter().find(|c| color_slug(c) == wanted)?;
     let landscape = match parts.next() {
@@ -224,9 +230,23 @@ pub const MAX_SIDE: f32 = 3072.0;
 /// `landscape` turns one that `turns()` a quarter turn anticlockwise (a phone's top to the left);
 /// it's ignored for the others.
 pub fn draw(kind: FrameKind, color: &str, landscape: bool) -> Frame {
+    draw_at_density(kind, color, landscape, 1, Default::default())
+}
+
+/// The catalogue keeps native screen pixels. Rasterise the small Ultra 4
+/// artwork at 3x for the texture, including the aperture and its corner radius.
+pub fn draw_for_render(kind: FrameKind, color: &str, landscape: bool) -> Frame {
+    draw_with_band(kind, color, landscape, Default::default())
+}
+
+pub fn draw_with_band(kind: FrameKind, color: &str, landscape: bool, band: crate::watch::WatchBand) -> Frame {
+    draw_at_density(kind, color, landscape, if kind == FrameKind::WatchUltra4 { 3 } else { 1 }, band)
+}
+
+fn draw_at_density(kind: FrameKind, color: &str, landscape: bool, density: u32, band: crate::watch::WatchBand) -> Frame {
     let color = kind.colors().iter().copied().find(|c| *c == color).unwrap_or(kind.colors()[0]);
     let l = kind.layout();
-    let mut c = Canvas::new(&l);
+    let mut c = Canvas::new(&l, density);
     match kind {
         FrameKind::Phone | FrameKind::PhoneMax | FrameKind::Iphone17 | FrameKind::Air => phone(&mut c, &l, kind, color),
         FrameKind::DuoInner => duo_inner(&mut c, &l, color),
@@ -237,9 +257,9 @@ pub fn draw(kind: FrameKind, color: &str, landscape: bool) -> Frame {
         FrameKind::LaptopOled => laptop(&mut c, &l, color, true),
         FrameKind::Desktop => desktop(&mut c, &l, color),
         FrameKind::Monitor => monitor(&mut c, &l),
-        FrameKind::MonitorXdr => monitor_xdr(&mut c, &l, color),
+        FrameKind::MonitorXdr => monitor_xdr(&mut c, &l),
         FrameKind::Watch => watch(&mut c, &l, color),
-        FrameKind::WatchUltra => watch_ultra(&mut c, &l, color),
+        FrameKind::WatchUltra | FrameKind::WatchUltra4 => watch_ultra(&mut c, &l, color, kind == FrameKind::WatchUltra4, band),
     }
     let upright = c.finish(&l);
     if landscape && kind.turns() { turned(upright) } else { upright }
@@ -361,9 +381,10 @@ struct Canvas {
 }
 
 impl Canvas {
-    fn new(l: &Layout) -> Self {
+    fn new(l: &Layout, density: u32) -> Self {
         let (w, h) = l.pixels();
-        Canvas { w: w as usize, h: h as usize, s: l.scale(), px: vec![[0.0; 4]; (w * h) as usize] }
+        let (w, h) = (w * density, h * density);
+        Canvas { w: w as usize, h: h as usize, s: l.scale() * density as f32, px: vec![[0.0; 4]; (w * h) as usize] }
     }
 
     /// How much of a pixel a shape covers, from its distance to the shape's edge in units.
@@ -731,9 +752,11 @@ fn android(c: &mut Canvas, l: &Layout, kind: FrameKind, color: &str) {
         "Porcelain" => Metal::new([0.95, 0.92, 0.86], 0.0, 0.02),
         "Moonstone" => Metal::new([0.66, 0.72, 0.80], 0.1, 0.02),
         "Jade" => Metal::new([0.84, 0.91, 0.84], 0.0, 0.02),
+        "Sky Blue" => Metal::new([0.74, 0.84, 0.93], 0.0, 0.045),
         "Cobalt Violet" => Metal::new([0.44, 0.40, 0.64], 0.15, 0.08),
         "Silver Shadow" => Metal::new([0.80, 0.81, 0.83], 0.0, 0.05),
         "White" => Metal::new([0.93, 0.93, 0.92], 0.0, 0.04),
+        "Pink Gold" => Metal::new([0.92, 0.80, 0.76], 0.0, 0.045),
         _ => Metal::new([0.34, 0.34, 0.35], 0.3, 0.12),
     };
     let screen = hole_rect(l);
@@ -984,9 +1007,8 @@ fn monitor(c: &mut Canvas, l: &Layout) {
 /// The Studio Display XDR from the front: black glass to the panel's edge, and under it the
 /// upright plate (the bottom of its cable opening showing) sweeping forward into the foot, whose
 /// front edge is all that shows of it. Sizes as the 3D one's (`monitor_xdr.rs`).
-fn monitor_xdr(c: &mut Canvas, l: &Layout, color: &str) {
-    let dark = color == "Black";
-    let metal = if dark { Metal::new([0.27, 0.27, 0.28], 0.2, 0.05) } else { Metal::new([0.90, 0.90, 0.905], 0.0, 0.014) };
+fn monitor_xdr(c: &mut Canvas, l: &Layout) {
+    let metal = Metal::new([0.90, 0.90, 0.905], 0.0, 0.014);
     let screen = hole_rect(l);
     let [hx, hy, hw, hh] = l.hole;
     let mid = hx + hw * 0.5;
@@ -1027,7 +1049,7 @@ fn monitor_xdr(c: &mut Canvas, l: &Layout, color: &str) {
     // The front: black glass to its edge, a hair of the metal round it.
     c.paint(body.bounds(), |c, x, y| {
         let (d, n) = body.sd_normal(x, y);
-        let line = (1.0 - smoothstep(0.5, 2.5, -d)) * mix(0.1, 0.24, facing(n) * 0.5 + 0.5) * if dark { 0.5 } else { 1.0 };
+        let line = (1.0 - smoothstep(0.5, 2.5, -d)) * mix(0.1, 0.24, facing(n) * 0.5 + 0.5);
         (grey(0.05 + line), c.cover(d))
     });
     c.fill(screen.inset(-5.0), grey(0.1));
@@ -1067,9 +1089,13 @@ fn crown(c: &mut Canvas, shape: RRect, metal: Metal, period: f32, low: f32, high
 }
 
 fn watch(c: &mut Canvas, l: &Layout, color: &str) {
-    let jet = color != "Silver";
-    let metal = if jet { Metal::new([0.20, 0.20, 0.21], 0.1, 0.0) } else { Metal::new([0.90, 0.90, 0.905], 0.0, 0.03) };
-    let strap: [f32; 3] = if jet { [0.215, 0.215, 0.22] } else { [0.80, 0.83, 0.87] };
+    let jet = color == "Jet Black";
+    let (metal, strap): (Metal, [f32; 3]) = match color {
+        "Jet Black" => (Metal::new([0.20, 0.20, 0.21], 0.1, 0.0), [0.215, 0.215, 0.22]),
+        "Space Gray" => (Metal::new([0.48, 0.49, 0.52], 0.12, 0.04), [0.34, 0.35, 0.38]),
+        "Rose Gold" => (Metal::new([0.92, 0.76, 0.70], 0.0, 0.035), [0.76, 0.67, 0.66]),
+        _ => (Metal::new([0.90, 0.90, 0.905], 0.0, 0.03), [0.80, 0.83, 0.87]),
+    };
     let screen = hole_rect(l);
     let case = screen.inset(-36.0);
     let mid = (case.x0 + case.x1) * 0.5;
@@ -1088,7 +1114,8 @@ fn watch(c: &mut Canvas, l: &Layout, color: &str) {
         };
         let half = 119.0 + 20.0 * u.powi(3);
         let side = mix(0.78, 1.0, smoothstep(0.0, 22.0, half - (x - mid).abs()));
-        scaled(strap, if jet { v } else { mix(1.0, v, 0.25) } * side)
+        let shade = if jet { v } else if color == "Space Gray" { mix(1.0, v, 0.5) } else { mix(1.0, v, 0.25) };
+        scaled(strap, shade * side)
     });
 
     // The crown: high on the right side.
@@ -1137,8 +1164,13 @@ fn watch(c: &mut Canvas, l: &Layout, color: &str) {
     c.cut(screen);
 }
 
-fn watch_ultra(c: &mut Canvas, l: &Layout, color: &str) {
-    let black = color == "Black";
+fn watch_ultra(c: &mut Canvas, l: &Layout, color: &str, ultra4: bool, choice: crate::watch::WatchBand) {
+    let black = color == "Black Titanium";
+    use crate::watch::bands::Family;
+    let choice = choice.resolved(black);
+    let family = choice.family();
+    let (body_color, binding) = choice.palette();
+    let woven = ultra4 && family != Family::Ocean;
     // Titanium: warm in its natural finish.
     let metal = if black { Metal::new([0.40, 0.40, 0.41], 0.12, 0.07) } else { Metal::new([0.98, 0.935, 0.885], 0.0, 0.03) };
     // The band's weave, the stripe down each edge and the stitched stripe inside it.
@@ -1151,14 +1183,15 @@ fn watch_ultra(c: &mut Canvas, l: &Layout, color: &str) {
     let screen = hole_rect(l);
     // The case, its glass (20 round the screen) and the flat face round the glass; between the
     // face and the case's edge its side slopes away, more of it seen at the top and bottom.
-    let body = RRect::new(52.0, 160.0, 568.0, 781.0, 150.0);
+    let body = if ultra4 { RRect::new(47.0, 155.5, 573.0, 784.5, 160.0) } else { RRect::new(52.0, 160.0, 568.0, 781.0, 150.0) };
     let glass = screen.inset(-20.0);
-    let face = glass.inset(-14.0);
+    let face = glass.inset(if ultra4 { -18.0 } else { -14.0 });
     let mid = (body.x0 + body.x1) * 0.5;
     let band_half = 161.0;
 
     // The lugs: the case's ends, standing past it either side of the band.
     for (y0, y1) in [(122.0, 320.0), (621.0, 819.0)] {
+        if ultra4 && !woven { continue; }
         let lug = RRect::new(115.0, y0, 505.0, y1, 40.0);
         c.paint(lug.bounds(), |c, x, y| {
             let d = lug.sd(x, y);
@@ -1169,16 +1202,73 @@ fn watch_ultra(c: &mut Canvas, l: &Layout, color: &str) {
 
     // The band, between the lugs: its end lit, in the case's shade nearer it.
     let (top, bottom) = (9.0, l.h - 9.0);
-    band(c, mid, top, bottom, 8.0, 42.0, |_| band_half, |x, y| {
-        let at = band_half - (x - mid).abs();
+    // Project the Ocean Band over the wrist. Distance around the loop grows
+    // fastest at its silhouette. Let the last rib flatten into the solid lug.
+    let ocean = |y: f32| {
+        let end = (y - top).min(bottom - y).max(0.0);
+        let phase = (end * (end + 210.0)).sqrt() * std::f32::consts::TAU / 65.0;
+        let lug = smoothstep(98.0, 176.0, end);
+        let relief = smoothstep(0.0, 12.0, end) * (1.0 - lug);
+        (phase, relief, lug)
+    };
+    let width = |y: f32| {
+        if woven { return if family == Family::Milanese { 141.0 } else { 152.0 }; }
+        if !ultra4 { return band_half; }
+        let (phase, relief, lug) = ocean(y);
+        152.0 + 39.0 * lug + 1.6 * relief * phase.cos()
+    };
+    band(c, mid, top, bottom, 8.0, if ultra4 { 8.0 } else { 42.0 }, width, |x, y| {
+        let at = width(y) - (x - mid).abs();
         let lit = if y < l.h * 0.5 {
             ramp(&[(0.0, 1.3), (0.08, 1.12), (0.35, 1.0), (0.6, 0.9), (0.85, 0.72), (1.0, 0.46)], (y - top) / (body.y0 - top))
         } else {
             ramp(&[(0.0, 0.5), (0.18, 0.86), (1.0, 0.8)], (y - body.y1) / (bottom - body.y1))
         };
         // A dark line where it passes the lug.
-        let gap = if (y < 162.0 || y > 779.0) && (y > 122.0 && y < 819.0) { mix(0.25, 1.0, smoothstep(0.0, 4.0, at)) } else { 1.0 };
-        let rgb = if at < 15.0 {
+        let gap = if !ultra4 && (y < 162.0 || y > 779.0) && (y > 122.0 && y < 819.0) { mix(0.25, 1.0, smoothstep(0.0, 4.0, at)) } else { 1.0 };
+        let rgb = if woven {
+            let end = (y - top).min(bottom - y).max(0.0);
+            let along = (end * (end + 210.0)).sqrt();
+            let roll = mix(0.56, 1.0, smoothstep(0.0, 7.0, at));
+            let yarn = 1.0 + 0.19 * (x * 0.94 + 0.75 * (along * 1.25).sin()).sin() * (along * 1.25).cos()
+                + 0.08 * grain(x, y);
+            match family {
+                Family::Alpine => {
+                    let t = (along / 82.0).fract();
+                    let rib = ramp(&[(0.0, 0.48), (0.09, 0.78), (0.26, 1.17), (0.62, 1.0), (0.94, 0.64), (1.0, 0.48)], t);
+                    if at < 11.0 { scaled(binding, yarn * roll) } else { scaled(body_color, yarn * rib) }
+                }
+                Family::Trail => {
+                    let stitch = (at - 17.6).abs().min((at - 25.0).abs()) < 1.7 && (along * 0.52).cos() > -0.38;
+                    let thread = if stitch { [0.85, 0.83, 0.77] } else if at < 14.5 { binding } else { body_color };
+                    scaled(thread, yarn * roll)
+                }
+                Family::Milanese => {
+                    let q = x * 0.50;
+                    let wave = along * 0.66 + 1.65 * q.sin();
+                    let glint = (0.5 + 0.5 * (wave + q).sin()).powi(5);
+                    scaled(body_color, (0.65 + 0.29 * wave.cos() + 0.54 * glint) * roll)
+                }
+                Family::Ocean => unreachable!(),
+            }
+        } else if ultra4 {
+            let (phase, relief, _) = ocean(y);
+            let (s, crest) = phase.sin_cos();
+            let slope = s * (l.h * 0.5 - y).signum();
+            let valley = 0.5 - 0.5 * crest;
+            let light = 0.90 + relief * (0.13 * slope - 0.21 * valley * valley);
+            // The rolled edge picks up a fine highlight before turning away
+            // from the light. A diffuse reflection runs across each crest.
+            let roll = smoothstep(0.0, 11.0, at);
+            let glint = (1.0 - smoothstep(0.0, 5.0, (at - 5.0).abs())) * 0.12;
+            let across = (x - mid) / 152.0;
+            let sheen = (1.0 - smoothstep(0.0, 1.2, (across + 0.36).abs())) * 0.14;
+            let key = (0.5 + 0.5 * (0.8 * crest + 0.6 * slope)).powi(5);
+            let highlight = glint + sheen * (0.25 + relief * key);
+            let rubber = body_color;
+            let body = light * mix(0.63, 1.0, roll) * (1.0 + 0.013 * grain(x, y));
+            rubber.map(|v| v * body + highlight * if choice == crate::watch::WatchBand::OceanBlack { 0.52 } else { 0.82 })
+        } else if at < 15.0 {
             // The edge: brightest along its outside.
             scaled(edge, mix(1.05, 0.82, at / 15.0))
         } else if at < 38.0 {
@@ -1217,8 +1307,23 @@ fn watch_ultra(c: &mut Canvas, l: &Layout, color: &str) {
         let hollow = RRect::new(body.x1 - 14.0, 322.0, body.x1 + 40.0, 451.0, 10.0).sd(x, y);
         (metal.at(mix(0.2, v, smoothstep(-3.0, 1.0, hollow)), x, y), c.cover(d))
     });
-    crown(c, RRect::new(body.x1 + 4.0, 328.0, body.x1 + 37.0, 445.0, 13.0), metal, 18.5, 0.36, 0.76);
-    let button = RRect::new(body.x1 + 22.0, 500.0, body.x1 + 34.0, 626.0, 6.0);
+    let wheel = RRect::new(body.x1 + 4.0, 328.0, body.x1 + 37.0, 445.0, 13.0);
+    if ultra4 {
+        // Project the twenty rounded flutes around the barrel. Their pitch
+        // compresses towards the two ends of the visible semicircle.
+        c.paint(wheel.bounds(), |c, x, y| {
+            let t = ((y - 386.5) / 58.5).clamp(-1.0, 1.0);
+            let a = t.asin() * 20.0;
+            let u = ((x - wheel.x0) / (wheel.x1 - wheel.x0)).clamp(0.0, 1.0);
+            let groove = smoothstep(-0.66, 0.66, a.cos()) * (1.0 - smoothstep(0.60, 0.94, u));
+            let glow = (0.72 - 0.17 * t + 0.12 * a.sin() - 0.32 * groove)
+                * ramp(&[(0.0, 0.31), (0.27, 1.0), (0.66, 0.84), (0.93, 0.58), (1.0, 0.92)], u);
+            (metal.at(glow, x, y), c.cover(wheel.sd(x, y)))
+        });
+    } else {
+        crown(c, wheel, metal, 18.5, 0.36, 0.76);
+    }
+    let button = RRect::new(body.x1 + 22.0, 500.0, body.x1 + if ultra4 { 38.0 } else { 34.0 }, 626.0, 6.0);
     c.paint(button.bounds(), |c, x, y| {
         let d = button.sd(x, y);
         (metal.at(mix(0.4, 0.74, smoothstep(0.0, 2.5, -d)), x, y), c.cover(d))
@@ -1307,7 +1412,7 @@ mod tests {
     /// A device's colours are different pictures.
     #[test]
     fn colours_differ() {
-        for kind in [FrameKind::Phone, FrameKind::Iphone17, FrameKind::Air, FrameKind::Desktop, FrameKind::WatchUltra] {
+        for kind in [FrameKind::Phone, FrameKind::Iphone17, FrameKind::Air, FrameKind::DuoInner, FrameKind::Galaxy, FrameKind::Desktop, FrameKind::Watch, FrameKind::WatchUltra, FrameKind::WatchUltra4] {
             let colors = kind.colors();
             assert!(draw(kind, colors[0], false).rgba != draw(kind, colors[1], false).rgba, "{kind:?}");
             // A name that isn't one of its colours is its first.
@@ -1330,12 +1435,29 @@ mod tests {
         // The plain Android phone of older projects is a Pixel 10 Pro in the nearest finish.
         assert_eq!(parse_model_id("frame:android-phone/black"), Some((FrameKind::Android, "Obsidian", false)));
         assert_eq!(parse_model_id("frame:android-phone/silver/landscape"), Some((FrameKind::Android, "Porcelain", true)));
+        // Legacy flat bezel IDs from older projects still map cleanly.
+        assert_eq!(parse_model_id("frame:studio-display-xdr/black"), Some((FrameKind::MonitorXdr, "Silver", false)));
+        assert_eq!(parse_model_id("frame:apple-watch-ultra/natural"), Some((FrameKind::WatchUltra, "Natural Titanium", false)));
+        assert_eq!(parse_model_id("frame:apple-watch-ultra/black"), Some((FrameKind::WatchUltra, "Black Titanium", false)));
         assert_eq!(model_id(FrameKind::Galaxy, "Cobalt Violet", false), "frame:galaxy-s26-ultra/cobalt-violet");
+        assert_eq!(model_id(FrameKind::Galaxy, "Pink Gold", false), "frame:galaxy-s26-ultra/pink-gold");
         for bad in ["", "frame:", "frame:iphone-18-pro", "frame:iphone-18-pro/mauve", "frame:nokia/silver",
                     "frame:iphone-18-pro/silver/sideways", "frame:iphone-18-pro/silver/landscape/x",
                     "frame:imac-24/silver/landscape", "bezel:iphone-18-pro/silver"] {
             assert_eq!(parse_model_id(bad), None, "{bad}");
         }
+    }
+
+    #[test]
+    fn ultra4_render_texture_preserves_the_native_aperture() {
+        let kind = FrameKind::WatchUltra4;
+        let f = draw_for_render(kind, "Natural Titanium", false);
+        let (w, h, hole, corner) = layout(kind, false);
+        assert_eq!((f.width, f.height), (3 * w, 3 * h));
+        assert_eq!(f.hole, hole.map(|v| v * 3.0));
+        assert_eq!(f.corner, 3.0 * corner);
+        assert_eq!(alpha(&f, f.hole[0] + 2.0, f.height as f32 * 0.5), 0);
+        assert_eq!(alpha(&f, f.hole[0] - 2.0, f.height as f32 * 0.5), 255);
     }
 
     #[test]

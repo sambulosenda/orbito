@@ -398,8 +398,13 @@ let guideSections: [(title: String, body: String)] = [
       app full screen or a website a laptop, its keyboard in front, and a single Mac window (one
       recorded with Bezelcut's window recorder, or at a size no display has) floating as itself
       (`set_style` device: screen shows the recording alone, laptop (the OLED MacBook Pro 14; or macbook-pro-16, or -notch for the older model), imac-24, studio-display or
-      studio-display-xdr (a display on its stand), a phone, watch or watch-ultra;
-      iphone-duo is the foldable, posed with `duo_pose` and folded over time with `edit_timeline` op fold). Keep a window
+      studio-display-xdr (a display on its stand), a phone, watch, watch-ultra or watch-ultra-4;
+      iphone-duo is the foldable, posed with `duo_pose`, paired with a cover recording via
+      `outer_video` / `outer_video_offset`, and folded over time with `edit_timeline` op fold;
+      `device_color` accepts named finishes or `#RRGGBB` for a custom anodised metallic finish,
+      `hide_notch` hides the island/notch, `exposure`/`contrast`/`saturation` grade the whole
+      frame, and `status_bar`/`browser_frame`/`menu_bar`/`dock`/`screen_padding` composite
+      on-screen UI chrome in 3D). Keep a window
       floating: inside a laptop it plays as the laptop's whole screen and reads small.
     - **The timeline:** the clips (cut from the recording), then titles, captions, camera moves,
       music, voice and sound effects, each on its own row. The in and out points trim the whole.
@@ -488,6 +493,13 @@ let guideSections: [(title: String, body: String)] = [
       `grain_whole_frame` puts it over the device and titles too, for a filmic finish.
     - `vignette` (0-1, `vignette_softness` 0-1): darkens the corners so the eye settles on the
       middle; 0.3-0.5 is gentle. Titles in front stay clear of it.
+    - `hand` (light, medium, dark; none): a hand holds the phone and its thumb plays the taps;
+      a second hand reaches in for the far ones (`hand_second` false: ripples only there).
+      `hand_left` for the left hand. `hand_taps` (both, thumb, finger) says whose fingers
+      press; `hand_times` ([[from, to], …], recording seconds) has the hand reach in to take
+      the phone and let go again, in place of holding it throughout: a strong opening is the
+      phone alone for a second or two, then the hand coming in. 3D phones only. Suits a hands-on demo; leave it off for
+      App Store previews, which may show only the app.
 
     **A glow round the device** (set_style `glow` 0.5-0.8; `glow_color` defaults to the app's accent,
     which describe_project reports as `accent`, read off the recording): a soft
@@ -639,9 +651,11 @@ let guideSections: [(title: String, body: String)] = [
     after a cut shows where everything now is.
     """),
     ("Shapes and delivery", """
-    - **Shapes** (set_style aspect): 16:9, 9:16, 4:5, 1:1, and the App Store's
-      appstore-886x1920 and appstore-1080x1920. Changing it refits titles and captions to the
-      new frame; look at it again afterwards.
+    - **Shapes** (set_style aspect): 16:9, 21:9, 4:3, 3:2, 9:16, 4:5, 3:4, 2:3, 1:1, the App
+      Store's preview shapes (appstore-886x1920, appstore-1080x1920, appstore-1920x886), App
+      Store screenshots (appstore-iphone-1290x2796, appstore-ipad-2064x2752,
+      appstore-mac-2880x1800), or custom (`width` & `height`). Changing it refits titles and
+      captions to the new frame; look at it again afterwards.
     - **Several shapes from one video:** review_project with `export_shapes` checks titles and
       the device in each, and render_frame with `aspect` shows any frame in any of them.
     - **App Store previews:** 15-30 s, H.264 at 30 fps (Bezelcut sets these), the app's own screens

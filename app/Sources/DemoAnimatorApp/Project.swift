@@ -44,7 +44,10 @@ extension AppModel {
             lockedLanes: lockedLanes.isEmpty ? nil : lockedLanes.sorted { $0.rawValue < $1.rawValue },
             lockedDeviceTracks: lockedDeviceTracks.isEmpty ? nil : lockedDeviceTracks.sorted { $0.uuidString < $1.uuidString },
             environmentImage: environmentImage)
+        file.customSize = aspect == .custom ? customSize : nil
+        file.screenChrome = screenChrome.isActive ? screenChrome : nil
         file.callouts = callouts.isEmpty ? nil : callouts
+        file.hands = hands.isEmpty ? nil : hands
         file.scene = scene
         file.notes = notes.saved
         file.bookmarks = FileAccess.bookmarks(for: file.files)

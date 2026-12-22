@@ -121,7 +121,7 @@ struct RenderedSceneSection: View {
         model.scene = SceneChoice(id: shot.id, brightness: model.scene?.brightness ?? 0.9)
         // The scene takes the place of a desk stage built round the 3D devices.
         if model.style.stage != .none { model.style.stage = .none }
-        let tall = model.aspect != .landscape
+        let tall = !model.aspect.isWide(custom: model.customSize)
         if shot.portrait != tall { model.aspect = shot.portrait ? .portrait : .landscape }
     }
 }

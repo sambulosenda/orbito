@@ -107,6 +107,7 @@ extension AppModel {
         adjust(&e)
         touches = remap.touches(touches)
         censors = remap.censors(censors)
+        hands = remap.hands(hands)
         footage = new
         sourceDuration = new.duration
         pauses = nil
@@ -603,6 +604,7 @@ extension AppModel {
             foldTrimIntoLastStep()
             preview.setTouches(editedTouches)
             pushCensors()
+            pushHands()
             updateSummary()
         }
     }

@@ -47,7 +47,7 @@ enum TimelineMetrics {
     static let eventGap: CGFloat = 4
     static let audioHeight: CGFloat = 24
     static let trackGap: CGFloat = 8
-    /// Room under the video for the tap markers, clear of the filmstrip.
+    /// Room under the video for the tap markers, clear of the clip bar.
     static let tapOverhang: CGFloat = 16
 
     /// The tap strip under the video: there only when it has taps to show, or one is being added.
@@ -55,10 +55,10 @@ enum TimelineMetrics {
     @MainActor static func tapStrip(_ model: AppModel) -> CGFloat {
         model.addingTaps || !model.editedTouches.tracks.isEmpty ? tapOverhang : 0
     }
-    static let minVideo: CGFloat = 64
+    static let minVideo: CGFloat = 40
     /// One corner radius for every bar, clip and outline on the timeline.
     static let radius: CGFloat = 5
-    static let maxVideo: CGFloat = 140
+    static let maxVideo: CGFloat = 44
     static let headerHeight: CGFloat = 44
     static let gripHeight: CGFloat = 8
     static let horizontalInset: CGFloat = 14

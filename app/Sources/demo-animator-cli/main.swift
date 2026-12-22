@@ -49,15 +49,22 @@ if args.contains("--list-devices") {
     exit(0)
 }
 if let id = take("--device") { options.style.deviceModel = id }
+if let v = take("--watch-band") {
+    guard let band = WatchBand.named(v) else {
+        print("Unknown watch band. Choose " + WatchBand.names.map(\.0).joined(separator: ", "))
+        exit(2)
+    }
+    options.style.watchBand = band
+}
 if let v = take("--device-color") {
-    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange (iPhone Pro), lavender, sage, mist-blue, white or black (iPhone 17), sky-blue, light-gold, cloud-white or space-black (iPhone Air), obsidian, porcelain, moonstone or jade (Pixel), black, cobalt-violet, silver-shadow or white (Galaxy), silver, blue, green, yellow, orange, pink or purple (iMac)"); exit(2) }
+    guard let c = DeviceColor.named(v) else { print("unknown device colour \(v); use silver, black, glacier, burgundy, blue or orange (iPhone Pro), lavender, sage, mist-blue, white or black (iPhone 17), sky-blue, light-gold, cloud-white or space-black (iPhone Air), night-sky or star-white (iPhone Duo), obsidian, porcelain, moonstone or jade (Pixel), black, white, sky-blue, cobalt-violet, silver-shadow or pink-gold (Galaxy), silver or space-black (MacBook Pro), silver (Studio Display / XDR), silver, blue, green, yellow, orange, pink or purple (iMac), jet-black, silver, space-gray or rose-gold (Apple Watch), natural-titanium or black-titanium (Apple Watch Ultra and Ultra 4)"); exit(2) }
     options.style.deviceColor = c
 }
-// --device-size pro|pro-max|iphone-17|air|duo|android|pixel-xl|galaxy|laptop-oled|laptop-16-oled|laptop|laptop-16|imac|monitor|monitor-xdr|watch|watch-ultra (android is Pixel 10 Pro; imac is iMac 24; monitor is Studio Display, monitor-xdr Studio Display XDR): which built-in device. Without it the device is
+// --device-size pro|pro-max|iphone-17|air|duo|android|pixel-xl|galaxy|laptop-oled|laptop-16-oled|laptop|laptop-16|imac|monitor|monitor-xdr|watch|watch-ultra|watch-ultra-4 (android is Pixel 10 Pro; imac is iMac 24; monitor is Studio Display, monitor-xdr Studio Display XDR): which built-in device. Without it the device is
 // chosen from the recording's pixel size, as in the app.
 var deviceSizeGiven = false
 if let v = take("--device-size") {
-    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop-oled, laptop-16-oled (OLED MacBook Pro 14, 16), laptop, laptop-16 (with the notch), imac (iMac 24), monitor (Studio Display), monitor-xdr, watch or watch-ultra"); exit(2) }
+    guard let s = DeviceSize.named(v) else { print("unknown device \(v); use pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop-oled, laptop-16-oled (OLED MacBook Pro 14, 16), laptop, laptop-16 (with the notch), imac (iMac 24), monitor (Studio Display), monitor-xdr, watch, watch-ultra or watch-ultra-4"); exit(2) }
     options.style.deviceSize = s
     deviceSizeGiven = true
 }
@@ -128,6 +135,27 @@ if let v = float("--grain") { options.style.bgGrain = min(1, max(0, v)) }
 if let i = args.firstIndex(of: "--grain-all") { options.style.grainWholeFrame = true; args.remove(at: i) }
 if let v = float("--vignette") { options.style.vignette = min(1, max(0, v)) }
 if let v = float("--vignette-softness") { options.style.vignetteSoftness = min(1, max(0, v)) }
+// --hand light|medium|dark: a hand holds the phone, its thumb playing the taps; --hand-left: the
+// left hand; --no-second-hand: no other hand reaches in for the taps the thumb can't reach.
+if let v = take("--hand") {
+    guard let skin = Hands.Skin.allCases.first(where: { $0.title.lowercased() == v.lowercased() }) else { print("--hand needs light, medium or dark"); exit(2) }
+    options.style.hand = skin.rawValue
+}
+if let i = args.firstIndex(of: "--hand-left") { options.style.handLeft = true; args.remove(at: i) }
+if let i = args.firstIndex(of: "--no-second-hand") { options.style.handPointer = false; args.remove(at: i) }
+// --hand-taps both|thumb|finger: whose fingers press the taps (finger: the other hand presses
+// them all); --hand-at A-B (repeatable): the hand reaches in at A seconds of the input and
+// leaves at B, in place of holding the phone throughout.
+if let v = take("--hand-taps") {
+    guard let taps = Hands.Taps(rawValue: v.lowercased()) else { print("--hand-taps needs both, thumb or finger"); exit(2) }
+    taps.apply(to: &options.style)
+}
+var handClips: [HandClip] = []
+while let spec = take("--hand-at") {
+    let span = spec.split(separator: "-").compactMap { Double($0) }
+    guard span.count == 2, span[1] - span[0] >= HandClip.shortest else { print("--hand-at needs A-B, at least \(Int(HandClip.shortest)) seconds apart"); exit(2) }
+    handClips.append(HandClip(start: span[0], end: span[1]))
+}
 if let v = float("--speed") { options.style.motionSpeed = v }
 if let v = float("--bounce") { options.style.motionBounce = v }
 if let v = float("--motion-blur") { options.style.motionBlur = v }
@@ -250,6 +278,34 @@ if let v = float("--scale") { options.style.deviceScale = v }
 if let v = float("--shadow-soft") { options.style.shadowSoftness = v }
 if let v = float("--shadow-opacity") { options.style.shadowOpacity = v }
 if let v = float("--light-angle") { options.style.lightAngleDeg = v }
+if let v = float("--sharpen") { options.style.screenSharpen = min(max(v, 0), 1) }
+if let v = float("--exposure") { options.style.gradeExposure = min(max(v, -2), 2) }
+if let v = float("--contrast") { options.style.gradeContrast = min(max(v, 0.5), 1.5) }
+if let v = float("--saturation") { options.style.gradeSaturation = min(max(v, 0), 2) }
+if let hex = take("--custom-color") {
+    guard let rgb = Rgb(hex: hex) else { print("--custom-color expects #RRGGBB"); exit(2) }
+    options.style.customFinish = true
+    options.style.customFinishColor = rgb
+    options.style.clay = false
+}
+if let i = args.firstIndex(of: "--hide-notch") { options.style.hideNotch = true; args.remove(at: i) }
+if let sb = take("--status-bar") {
+    guard let mode = ScreenChrome.StatusBarStyle(rawValue: sb) else { print("--status-bar expects off|auto|light|dark"); exit(2) }
+    options.screenChrome.statusBar = mode
+}
+if let t = take("--status-bar-time") { options.screenChrome.statusBarTime = t }
+if let bf = take("--browser-frame") {
+    guard let theme = ScreenChrome.ChromeTheme(rawValue: bf) else { print("--browser-frame expects off|light|dark"); exit(2) }
+    options.screenChrome.browserFrame = theme
+}
+if let u = take("--browser-url") {
+    options.screenChrome.browserURL = u
+    if options.screenChrome.browserFrame == .off { options.screenChrome.browserFrame = .dark }
+}
+if let i = args.firstIndex(of: "--menu-bar") { options.screenChrome.menuBar = true; args.remove(at: i) }
+if let app = take("--menu-bar-app") { options.screenChrome.menuBarApp = app; options.screenChrome.menuBar = true }
+if let i = args.firstIndex(of: "--dock") { options.screenChrome.dock = true; args.remove(at: i) }
+if let v = float("--screen-padding") { options.screenChrome.screenPadding = min(max(v, 0), 0.16) }
 let bgKind = take("--bg"), bgImage = take("--bg-image")
 let color1 = take("--color1").map { Rgb(hex: $0) }, color2 = take("--color2").map { Rgb(hex: $0) }
 if color1 == .some(nil) || color2 == .some(nil) { print("colours must be #RRGGBB"); exit(2) }
@@ -283,6 +339,17 @@ if let a = take("--aspect") {
     if found.isAppStore && !fpsGiven { options.fps = 30 }
     // App Store Connect accepts H.264 (or ProRes) previews, not HEVC.
     if found.isAppStore && codecArg == nil { options.codec = .h264 }
+}
+if let w = take("--width").flatMap(Int.init), let h = take("--height").flatMap(Int.init) {
+    options.aspect = .custom
+    options.customSize = CustomExportSize(width: w, height: h)
+} else if take("--width") != nil || take("--height") != nil {
+    print("provide both --width PX and --height PX for a custom export size"); exit(2)
+}
+if let w = take("--window") {
+    let parts = w.split(separator: "-").compactMap { Double($0) }
+    guard parts.count == 2, parts[1] > parts[0] else { print("--window expects A-B (output seconds)"); exit(2) }
+    options.window = parts[0]...parts[1]
 }
 // --scene PACK_DIR: play the recording in a pre-rendered scene (a folder scenes/pack_shot.sh makes)
 // in place of a 3D device. --scene-also FILE puts another recording on the scene's other screen,
@@ -322,7 +389,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|silk|flow|sweep|rays|orbs|horizon] [--bg-speed 0.25..3] [--bg-intensity 0.1..2] [--parallax 0..1] [--grain 0..1] [--grain-all]\n  [--vignette 0..1] [--vignette-softness 0..1]\n  [--lid SECONDS:DEGREES[:TAKES],...  a laptop's lid: 0 shut, 101 open, to 135]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--scene PACK_DIR [--scene-screen ID] [--scene-also FILE] [--scene-brightness 0..1.5]]   play it in a pre-rendered scene\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--width PX --height PX] [--window A-B] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|silk|flow|sweep|rays|orbs|horizon] [--bg-speed 0.25..3] [--bg-intensity 0.1..2] [--parallax 0..1] [--grain 0..1] [--hand light|medium|dark] [--hand-left] [--no-second-hand] [--hand-taps both|thumb|finger] [--hand-at A-B] [--grain-all]\n  [--vignette 0..1] [--vignette-softness 0..1]\n  [--lid SECONDS:DEGREES[:TAKES],...  a laptop's lid: 0 shut, 101 open, to 135]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--scene PACK_DIR [--scene-screen ID] [--scene-also FILE] [--scene-brightness 0..1.5]]   play it in a pre-rendered scene\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])
@@ -331,7 +398,8 @@ guard FileManager.default.fileExists(atPath: input.path) else {
     print("input not found: \(input.path)")
     exit(1)
 }
-print("exporting \(input.lastPathComponent) -> \(output.path) at \(options.aspect.size(options.preset).width)x\(options.aspect.size(options.preset).height)@\(options.fps) \(options.codec.rawValue), motion \(motionPresets.first { $0.preset == options.motion }!.name), background \(options.background.name)")
+let outSize = options.resolvedSize()
+print("exporting \(input.lastPathComponent) -> \(output.path) at \(outSize.width)x\(outSize.height)@\(options.fps) \(options.codec.rawValue), motion \(motionPresets.first { $0.preset == options.motion }!.name), background \(options.background.name)")
 do {
     if !editSpecs.isEmpty {
         let sourceDuration = try await AVURLAsset(url: input).load(.duration).seconds
@@ -385,6 +453,7 @@ do {
         options.edits = e
     }
     options.censors = censorRegions(manualCensors, edits: options.edits)
+    options.handSpans = handSpans(handClips, edits: options.edits)
     if let log = tapsLog {
         // The recording's own size: a log in pixels is in those, not in the poster thumbnail's.
         options.touches = try TouchImport.load(URL(fileURLWithPath: log), videoSize: try await MediaInput.load(input).pixelSize())
@@ -416,6 +485,9 @@ do {
             options.style.duoPose = .closed
             options.style.duoFoldDeg = DuoPose.closed.defaultFoldDeg
         }
+    if options.style.flat && options.style.deviceSize == .watchUltra4 && options.style.deviceModel.isEmpty {
+        options.style.deviceModel = Bezels.ultra4Model(color: options.style.deviceColor)
+    }
         // A Mac app or a website shows as the screen alone, as the app does; not when a device
         // is asked for by name (--device).
         options.style.screenOnly = DeviceSize.isComputerScreen(pixels: px) && options.style.deviceModel.isEmpty

@@ -25,6 +25,17 @@ final class CLITests: XCTestCase {
         }
     }
 
+    func testUltra4RecordingSelectsTheNewWatch() throws {
+        let folder = try scratchFolder(self)
+        let shot = folder.appendingPathComponent("watch.png")
+        try writePNG(testImage(width: 422, height: 514), to: shot)
+        let auto = try still(shot, "auto", in: folder)
+        let explicit = try still(shot, "ultra4", in: folder, ["--device-size", "watch-ultra-4"])
+        let old = try still(shot, "ultra", in: folder, ["--device-size", "watch-ultra"])
+        XCTAssertLessThan(try difference(auto, explicit), 0.0005)
+        XCTAssertGreaterThan(try difference(auto, old), 0.001)
+    }
+
     func testATapLogInPixelsLandsWhereItWasRecorded() async throws {
         let folder = try scratchFolder(self)
         let clip = folder.appendingPathComponent("clip.mp4")
@@ -58,7 +69,7 @@ final class CLITests: XCTestCase {
         try writePNG(testImage(width: 600, height: 1300), to: shot)
         let size = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-size", "huge"])
         XCTAssertEqual(size.status, 2)
-        XCTAssertTrue(size.output.contains("pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop-oled, laptop-16-oled (OLED MacBook Pro 14, 16), laptop, laptop-16 (with the notch), imac (iMac 24), monitor (Studio Display), monitor-xdr, watch or watch-ultra"), size.output)
+        XCTAssertTrue(size.output.contains("pro, pro-max, iphone-17, air, duo, android (Pixel 10 Pro), pixel-xl, galaxy, laptop-oled, laptop-16-oled (OLED MacBook Pro 14, 16), laptop, laptop-16 (with the notch), imac (iMac 24), monitor (Studio Display), monitor-xdr, watch, watch-ultra or watch-ultra-4"), size.output)
         let colour = try runCLI([shot.path, folder.appendingPathComponent("o.png").path, "--device-color", "teal"])
         XCTAssertEqual(colour.status, 2)
         XCTAssertTrue(colour.output.contains("silver, black, glacier, burgundy, blue or orange"), colour.output)

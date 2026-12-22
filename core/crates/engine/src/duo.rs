@@ -3,10 +3,10 @@
 //! hinge, a 5.4-inch outer cover display with a punch-hole camera on the front half, and a dual-lens
 //! Fusion camera plateau on the rear half.
 //!
-//! Concept dimensions:
+//! Body dimensions:
 //! - Unfolded (180°): 164.6 mm wide × 117.8 mm tall × 5.2 mm thick
 //! - Folded (0°):      84.1 mm wide × 117.8 mm tall × 11.3 mm thick
-//! - Inner display:    2853 × 2007 px (~1.422:1 landscape)
+//! - Inner display:    2670 × 1878 px (~1.422:1 landscape)
 //! - Outer display:    1398 × 2034 px (~0.687:1 portrait)
 //!
 //! Normalized to height = 2.0 world units (`MM = 2.0 / 117.8`).
@@ -16,7 +16,7 @@ use std::f32::consts::{FRAC_PI_2, PI};
 use glam::{Mat3, Mat4, Quat, Vec2, Vec3};
 
 use crate::mesh::{
-    outline, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_FRAME, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC,
+    outline, srgb_to_linear, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_FRAME, MAT_GLASS, MAT_GLAZED, MAT_PBR, MAT_OPTIC,
 };
 
 /// Millimetres to world units: the Duo is 117.8 mm tall = 2.0 world units.
@@ -49,12 +49,15 @@ const WALL_CROWN: f32 = 0.24;
 /// How far the spine's face leans at its long sides, as a slope: shading only, the face is flat.
 const SPINE_CROWN: f32 = 0.12;
 /// The spine, measured off Apple's model: how far it stands proud of the hinge line, and its half width.
-const SPINE_PROUD: f32 = 2.0 * MM;
+const SPINE_PROUD: f32 = 84.1 * MM - LEAF_W;
 const SPINE_HALF_W: f32 = 4.15 * MM;
 /// Half the length of an antenna break along the rail.
 const BREAK_HALF: f32 = 0.5 * MM;
 /// Half-width of the flexible crease zone on the inner display.
 const CREASE_HALF: f32 = 4.2 * MM;
+// Leave clearance for the flexible display to dip below its tangent plane
+// mid-fold without the dark support cutting through the glass.
+const OLED_LIFT: f32 = 0.15 * MM;
 
 /// Aspect ratio of the inner folding display (width / height, landscape unfolded).
 pub const INNER_ASPECT: f32 = (2.0 * LEAF_W - 2.0 * BEZEL) / (2.0 * HALF_H - 2.0 * BEZEL);
@@ -155,10 +158,13 @@ fn smoothstep(edge0: f32, edge1: f32, x: f32) -> f32 {
     t * t * (3.0 - 2.0 * t)
 }
 
-/// Ease-in-out cubic for fold timeline transitions (matches `rotation_at`).
-fn ease_in_out_cubic(p: f32) -> f32 {
+/// A broad sweep with continuous acceleration through the midpoint, zero
+/// speed at either stop. A pure piecewise cubic rushes through the reveal.
+fn hinge_progress(p: f32) -> f32 {
     let p = p.clamp(0.0, 1.0);
-    if p < 0.5 { 4.0 * p * p * p } else { 1.0 - (-2.0 * p + 2.0).powi(3) / 2.0 }
+    let cubic = p * p * (3.0 - 2.0 * p);
+    let quintic = p.powi(3) * (10.0 + p * (6.0 * p - 15.0));
+    (0.6 * cubic + 0.4 * quintic).clamp(0.0, 1.0)
 }
 
 /// Computes the exact orientation quaternion for a given `(pose, fold_deg)`.
@@ -198,130 +204,153 @@ fn orientation_for(pose: DuoPose, fold_deg: f32) -> Quat {
 /// How far asleep each of the Duo's screens is (0 lit .. 1 off).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DuoScreens {
-    /// The inner display's half on the leaf that carries the cover screen: first to go as the
-    /// phone shuts, first to come on as it opens.
+    /// The swinging half, which carries the cover display on its back.
     pub inner_lead: f32,
-    /// The inner display's other half, a moment behind.
+    /// The supported half, which stays lit longer as the phone shuts.
     pub inner_lag: f32,
     pub cover: f32,
 }
 
-/// The inner display at rest: off while the phone's shut (fading out between 70° and 35°) and
-/// in the tent, where it faces the desk.
-fn inner_off(fold_deg: f32, outer_rotation: f32) -> f32 {
-    let folded = smoothstep(70.0, 35.0, fold_deg);
-    folded + (1.0 - folded) * outer_rotation
-}
+impl DuoScreens {
+    fn resting(pose: DuoPose, fold: f32) -> Self {
+        let tent = pose == DuoPose::Tent;
+        let inner = if tent { 1.0 } else { smoothstep(70.0, 35.0, fold) };
+        Self {
+            inner_lead: inner,
+            inner_lag: inner,
+            cover: if tent { 0.0 } else { smoothstep(75.0, 110.0, fold) },
+        }
+    }
 
-/// Which of the Duo's screens are lit at output time `t`. At rest one is: the cover while it's
-/// shut (and in the tent), the inner display otherwise. A fold that changes which is a
-/// hand-over with both lit through the turn: the screen being left softens and dims as its leaf
-/// turns away, and the one arriving comes round soft and sharpens as it lands.
-pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoScreens {
-    let at_rest = |t: f64| {
-        let st = state_at(base_pose, base_fold_deg, markers, t);
-        let inner = inner_off(st.fold_deg, st.outer_rotation);
-        DuoScreens { inner_lead: inner, inner_lag: inner, cover: smoothstep(75.0, 110.0, st.fold_deg) * (1.0 - st.outer_rotation) }
-    };
-    // The fold under way, or the last one made.
-    let Some(m) = markers.iter().filter(|m| m.at <= t).max_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal)) else {
-        return at_rest(t);
-    };
-    let from = state_at(base_pose, base_fold_deg, markers, m.at);
-    let was_off = inner_off(from.fold_deg, from.outer_rotation);
-    let will_be_off = inner_off(m.fold_deg.clamp(0.0, 180.0), if m.pose == DuoPose::Tent { 1.0 } else { 0.0 });
-    let p = ((t - m.at) / m.duration.max(0.05)) as f32;
-    if was_off > 0.5 && will_be_off < 0.5 {
-        // Opening: the hinge has barely moved by a quarter of the way through, and is nearly
-        // flat by three quarters.
-        // Both stay lit through the turn: the cover rides its leaf round, softening as it turns
-        // away, the half that stays put is lit from the first degree, and the half swinging in
-        // arrives soft and sharpens as it lands.
-        DuoScreens { inner_lead: (0.8 * smoothstep(1.0, 0.4, p)).max(smoothstep(0.25, 0.0, p)), inner_lag: smoothstep(0.25, 0.0, p), cover: (0.55 * smoothstep(0.05, 0.45, p)).max(smoothstep(0.55, 0.85, p)) }
-    } else if was_off < 0.5 && will_be_off > 0.5 {
-        // Shutting: the cover starts to light as it comes shut (the hinge has all but stopped
-        // by four fifths of the way through).
-        // The same played back: the half swinging over softens as it lifts, the other stays lit
-        // until it's covered, and the cover comes round already lit, sharpening as it shuts.
-        DuoScreens { inner_lead: (0.8 * smoothstep(0.0, 0.6, p)).max(smoothstep(0.75, 1.0, p)), inner_lag: smoothstep(0.75, 1.0, p), cover: (0.55 * smoothstep(0.95, 0.55, p)).max(smoothstep(0.45, 0.15, p)) }
-    } else {
-        at_rest(t)
+    // Light the stationary half first, then bring the moving half into focus.
+    // Reverse the same path on closing, including partial and interrupted moves.
+    fn toward(self, target: Self, travel: f32) -> Self {
+        let blend = |from: f32, to: f32, curve: fn(f32) -> f32| {
+            let k = if from > to { curve(travel) } else { 1.0 - curve(1.0 - travel) };
+            from + (to - from) * k
+        };
+        Self {
+            inner_lead: blend(self.inner_lead, target.inner_lead, |x| smoothstep(0.0, 1.0, x * x.sqrt())),
+            inner_lag: blend(self.inner_lag, target.inner_lag, |x| smoothstep(0.0, 0.24, x)),
+            cover: blend(self.cover, target.cover, |x| {
+                0.45 * smoothstep(0.07, 0.48, x) + 0.55 * smoothstep(0.54, 1.0, x)
+            }),
+        }
     }
 }
 
-/// Evaluates the Duo's fold angle and smooth pose orientation at output time `t`.
+/// How far the hinge's shade comes in over each screen from its free edge: 0 not at all, past 1
+/// all the way to the hinge.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HingeShade {
+    pub inner: f32,
+    pub cover: f32,
+}
+
+/// The screens and their shade from the hinge's angle alone (`Style::duo_hinge_shade`), so a
+/// phone held half open looks as it does passing through. Only while the hinge stands upright:
+/// laid across (tabletop, tent) each half is a screen to read, and `screens` stays as it was.
+pub fn hinge_shade(state: &DuoState, screens: DuoScreens) -> (DuoScreens, HingeShade) {
+    let upright = smoothstep(0.35, 0.95, (state.pose_rot * Vec3::Y).y.abs());
+    let fold = state.fold_deg;
+    // Most of the way in within the first 40 degrees, then slowly on.
+    let reach = |off: f32, rate: f32| upright * 1.12 * (1.0 - (-(off / 180.0) / rate).exp());
+    let mix = |a: f32, b: f32| a + (b - a) * upright;
+    let inner = smoothstep(9.0, 1.0, fold);
+    (
+        DuoScreens {
+            inner_lead: mix(screens.inner_lead, inner),
+            inner_lag: mix(screens.inner_lag, inner),
+            cover: mix(screens.cover, smoothstep(80.0, 130.0, fold)),
+        },
+        HingeShade { inner: reach(180.0 - fold, 0.15), cover: reach(fold, 0.09) },
+    )
+}
+
+pub fn screens_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoScreens {
+    sample_at(base_pose, base_fold_deg, markers, t).1
+}
+
 pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> DuoState {
+    sample_at(base_pose, base_fold_deg, markers, t).0
+}
+
+/// Sample pose and light together so a new marker picks up exactly where it
+/// interrupts the previous fold.
+pub(crate) fn sample_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], t: f64) -> (DuoState, DuoScreens) {
     let mut fold = base_fold_deg.clamp(0.0, 180.0);
     let mut rot = orientation_for(base_pose, fold);
     let mut inner_rotation = if base_pose.turns_inner() { 1.0 } else { 0.0 };
     let mut outer_rotation = if base_pose == DuoPose::Tent { 1.0 } else { 0.0 };
 
-    let mut settle: Option<(f64, f32, bool)> = None;
-    if !markers.is_empty() {
-        let mut sorted: Vec<FoldMarker> = markers.to_vec();
-        sorted.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
-        for (index, m) in sorted.iter().enumerate() {
-            let sample_t = sorted.get(index + 1).map_or(t, |next| t.min(next.at));
-            let dur = m.duration.max(0.05);
-            let target_fold = m.fold_deg.clamp(0.0, 180.0);
-            if t >= m.at {
-                // (The last fold begun by `t` is the one whose landing the phone settles from.)
-                settle = Some((m.at + dur, (target_fold - fold).abs() / 180.0, target_fold > fold));
+    let mut screens = DuoScreens::resting(base_pose, fold);
+    let mut sorted;
+    let keys = if markers.windows(2).all(|w| w[0].at <= w[1].at) {
+        markers
+    } else {
+        sorted = markers.to_vec();
+        sorted.sort_by(|a, b| a.at.total_cmp(&b.at));
+        &sorted
+    };
+    for (index, m) in keys.iter().enumerate() {
+        if t < m.at { break; }
+        let sample_t = keys.get(index + 1).map_or(t, |next| t.min(next.at));
+        let dur = m.duration.max(0.05);
+        let target_fold = m.fold_deg.clamp(0.0, 180.0);
+        let target_rot = orientation_for(m.pose, target_fold);
+        let target_inner = if m.pose.turns_inner() && !m.turned { 1.0 } else { 0.0 };
+        let target_outer = if m.pose == DuoPose::Tent { 1.0 } else { 0.0 };
+        let target_screens = DuoScreens::resting(m.pose, target_fold);
+        if sample_t >= m.at + dur {
+            fold = target_fold;
+            rot = target_rot;
+            inner_rotation = target_inner;
+            outer_rotation = target_outer;
+            screens = target_screens;
+        } else {
+            let p = ((sample_t - m.at) / dur) as f32;
+            let e = hinge_progress(p);
+            let travel = target_fold - fold;
+            fold += travel * e;
+            let q1 = if rot.dot(target_rot) < 0.0 { -target_rot } else { target_rot };
+            rot = rot.slerp(q1, e).normalize();
+            // The supporting hand yields under load, then catches the leaf.
+            // Keep the reaction on the hinge axis and inside the key's duration.
+            if !matches!(m.pose, DuoPose::Tabletop | DuoPose::Tent) {
+                let load = (PI * p).sin().powi(2) * (2.0 * PI * p).sin();
+                rot *= Quat::from_rotation_y((travel * 0.032 * load).to_radians());
             }
-            let target_rot = orientation_for(m.pose, target_fold);
-            let target_inner = if m.pose.turns_inner() && !m.turned { 1.0 } else { 0.0 };
-            let target_outer = if m.pose == DuoPose::Tent { 1.0 } else { 0.0 };
-            if t < m.at {
-                break;
-            }
-            if sample_t >= m.at + dur {
-                fold = target_fold;
-                rot = target_rot;
-                inner_rotation = target_inner;
-                outer_rotation = target_outer;
-            } else {
-                let e = ease_in_out_cubic(((sample_t - m.at) / dur) as f32);
-                fold = fold + (target_fold - fold) * e;
-                // Ensure shortest-arc quaternion slerp.
-                let q1 = if rot.dot(target_rot) < 0.0 { -target_rot } else { target_rot };
-                rot = rot.slerp(q1, e).normalize();
-                inner_rotation += (target_inner - inner_rotation) * e;
-                outer_rotation += (target_outer - outer_rotation) * e;
-                if sample_t >= t { break; }
-            }
+            inner_rotation += (target_inner - inner_rotation) * e;
+            outer_rotation += (target_outer - outer_rotation) * e;
+            screens = screens.toward(target_screens, e);
+            if sample_t >= t { break; }
         }
     }
 
-    // A fold lands with a little weight: the phone carries on round a few degrees the way its
-    // leaf was swinging, and eases back. (Nothing by 1.5 s after: a pose at rest is at rest.)
-    if let Some((landed, size, opening)) = settle {
-        let since = (t - landed) as f32;
-        if since > -0.12 && since < 1.5 && size > 0.05 {
-            let u = since + 0.12;
-            let swing = (-3.2 * u).exp() * (u * 5.2).sin() * (1.0 - smoothstep(1.1, 1.62, u));
-            let way = if opening { 1.0 } else { -1.0 };
-            let lean = Quat::from_rotation_y((14.0 * size * swing * way).to_radians()) * Quat::from_rotation_x((-4.5 * size * swing).to_radians());
-            rot = (lean * rot).normalize();
-        }
-    }
-
-    // Compute exact bounding box of the two folded leaves under `rot` so we can keep the device
-    // centred at the origin across every fold angle and pose (no horizontal or vertical jumping).
+    // Smooth the framing as the free edge passes the hinge in projection.
+    // A hard bounding-box centre changes velocity abruptly when the edge
+    // turns side-on. Keep exact bounds for the floor and camera clearance.
     let (left_xf, right_xf) = leaf_transforms(fold);
     let mut lo = Vec3::splat(f32::INFINITY);
     let mut hi = Vec3::splat(f32::NEG_INFINITY);
     let corners_l = leaf_corners(false);
     let corners_r = leaf_corners(true);
+    let mut near_hi = Vec3::ZERO;
+    let mut near_lo = Vec3::ZERO;
+    let radius = 9.0 * MM;
     for p in corners_l.iter().map(|&c| left_xf.transform_point3(c)).chain(corners_r.iter().map(|&c| right_xf.transform_point3(c))) {
         let q = rot * p;
+        let weight = (q / radius).exp();
+        near_hi += weight;
+        near_lo += weight.recip();
         lo = lo.min(q);
         hi = hi.max(q);
     }
-    let center = (lo + hi) * 0.5;
-    let half_extents = (hi - lo) * 0.5;
+    let center = (near_hi.ln() - near_lo.ln()) * (0.5 * radius);
+    let half_extents = (hi - center).max(center - lo);
     let min_y = lo.y - center.y;
 
-    DuoState {
+    (DuoState {
         fold_deg: fold,
         pose_rot: rot,
         center_offset: -center,
@@ -329,7 +358,7 @@ pub fn state_at(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], 
         min_y,
         inner_rotation,
         outer_rotation,
-    }
+    }, screens)
 }
 
 /// Returns the `(left_leaf_transform, right_leaf_transform)` in pre-pose hinge space.
@@ -457,7 +486,6 @@ const MARGIN: Finish = metal([0.0016, 0.0016, 0.0019], 0.6);
 /// The flush sapphire Camera Control on the side.
 const CAMERA_CONTROL: Finish = metal([0.03, 0.031, 0.036], 0.08);
 const PORT_TONGUE: Finish = plain([0.11, 0.11, 0.12], 0.5);
-const FRONT_CAM_CORE: Finish = metal([0.010, 0.016, 0.052], 0.08);
 
 #[derive(Clone, Copy)]
 struct DuoPalette {
@@ -477,21 +505,33 @@ struct DuoPalette {
 
 impl DuoPalette {
     fn of(color: DeviceColor) -> Self {
-        // Apple's two finishes, measured off its launch film (linear colour):
-        // - Black  -> the deep blue: a flat teal-navy, about sRGB 47,62,76 on a white set, in
-        //   a steel-blue frame that reads lighter than the glass (its rail about 89,97,102)
-        // - Silver -> the white: frosted white glass in a polished silver frame
-        let color = color.nearest_apple();
-        let (frame_c, glass_c): ([f32; 3], [f32; 3]) = match color {
-            DeviceColor::Black => ([0.083, 0.100, 0.112], [0.0094, 0.0275, 0.049]),
-            DeviceColor::Silver => ([0.66, 0.66, 0.645], [0.70, 0.695, 0.675]),
-            DeviceColor::Blue => ([0.05, 0.075, 0.15], [0.058, 0.086, 0.168]),
-            DeviceColor::Burgundy => ([0.115, 0.015, 0.030], [0.128, 0.018, 0.034]),
-            DeviceColor::Glacier => ([0.36, 0.445, 0.545], [0.39, 0.475, 0.575]),
-            DeviceColor::Orange => ([0.78, 0.25, 0.075], [0.82, 0.29, 0.10]),
-            // (`nearest_apple` leaves none of the others.)
-            _ => ([0.43, 0.425, 0.405], [0.70, 0.695, 0.675]),
+        // Apple's two official iPhone Duo finishes, measured off its launch film (linear colour):
+        // - Night Sky  -> deep teal-navy glass (sRGB ~47,62,76 on a white set) in a steel-blue rail
+        // - Star White -> frosted warm-white glass in a satin silver titanium frame
+        let (frame_c, glass_c): ([f32; 3], [f32; 3]) = match DeviceSize::Duo.fit(color) {
+            DeviceColor::StarWhite => ([0.66, 0.66, 0.645], [0.83, 0.806, 0.766]),
+            _ => ([0.083, 0.100, 0.112], [0.0094, 0.0275, 0.049]),
         };
+        let mut palette = Self::from_linear(frame_c, glass_c);
+        if DeviceSize::Duo.fit(color) == DeviceColor::StarWhite {
+            // Apple's white rail is a warm silver, sRGB 160-200 with highlights near 230 on a white
+            // set. Fully metal it mirrored the studio's dim floor and sat at a flat grey 150, so part
+            // of its light is its own.
+            let satin = |rough| Finish { kind: MAT_PBR, color: [0.84, 0.825, 0.785], pbr: [0.75, rough], grain: 0.0 };
+            palette.frame = satin(0.36);
+            palette.button = satin(0.32);
+            palette.hinge = Finish { grain: palette.hinge.grain, ..satin(0.36) };
+        }
+        palette
+    }
+
+    fn custom(srgb: [f32; 3]) -> Self {
+        let frame_c = srgb_to_linear(srgb).map(|v| v.clamp(0.025, 0.80));
+        let glass_c = frame_c.map(|v| (v * 0.92 + 0.006).min(0.84));
+        Self::from_linear(frame_c, glass_c)
+    }
+
+    fn from_linear(frame_c: [f32; 3], glass_c: [f32; 3]) -> Self {
         let scaled = |c: [f32; 3], k: f32| c.map(|v| (v * k).min(1.0));
         let grey = (frame_c[0] + frame_c[1] + frame_c[2]) / 3.0;
         let antenna = frame_c.map(|v| (v * 0.55 + grey * 0.45) * 0.65 + 0.012);
@@ -914,7 +954,14 @@ fn leaf_outline(right: bool, inset: f32, r_outer: f32, r_hinge: f32, segs: usize
 
 /// Builds the full procedural iPhone Duo body mesh at `state`.
 pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mesh {
-    let pal = DuoPalette::of(color);
+    body_with(state, color, logo, flat, None)
+}
+
+pub fn body_with(state: &DuoState, color: DeviceColor, logo: bool, flat: bool, custom_color: Option<[f32; 3]>) -> Mesh {
+    let pal = match custom_color {
+        Some(srgb) => DuoPalette::custom(srgb),
+        None => DuoPalette::of(color),
+    };
     let pose_xf = pose_matrix(state);
     let (left_leaf, right_leaf) = leaf_transforms(state.fold_deg);
     let mut b = Builder::new(Mat4::IDENTITY);
@@ -958,8 +1005,15 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         // 1398×2034 screen: 110 px across, centred 144 px in from each).
         let cam_cx = -LEAF_W + BEZEL + 7.86 * MM;
         let cam_cy = HALF_H - BEZEL - 7.86 * MM;
-        b.disc(Vec2::new(cam_cx, cam_cy), 3.0 * MM, -LEAF_T - 0.0024, -Vec3::Z, 24, BLACK_GLASS);
-        b.disc(Vec2::new(cam_cx, cam_cy), 1.45 * MM, -LEAF_T - 0.0027, -Vec3::Z, 18, FRONT_CAM_CORE);
+        // Use the same view-dependent lens coating and recessed pupil as the
+        // rear cameras. The window sits flush inside a black mask.
+        let cover_xf = b.xf;
+        b.xf = cover_xf * Mat4::from_translation(Vec3::new(cam_cx, cam_cy, -LEAF_T - 0.0018))
+            * Mat4::from_rotation_y(PI);
+        b.disc(Vec2::ZERO, 3.0 * MM, 0.0, Vec3::Z, 64, BLACK_GLASS);
+        b.annulus(Vec2::ZERO, 1.49 * MM, 1.64 * MM, 0.00015, Vec3::Z, 48, SEAM);
+        b.optic(Vec2::ZERO, 1.5 * MM, 0.0003, 0.43, 0.19, pal.lens);
+        b.xf = cover_xf;
         // Micro-slit earpiece tucked cleanly in the top bezel
         let ear_ring = outline(6.2 * MM, 0.45 * MM, 0.42 * MM, 6);
         let shifted_ear: Vec<(Vec2, Vec2)> = ear_ring
@@ -1197,7 +1251,7 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
             let (roll, corner) = (1.1 * MM, 1.8 * MM);
             // Its skirt ends inside the leaves at every angle: just under the display when
             // flat, just past the walls when shut.
-            let skirt = SPINE_PROUD - 0.3 * MM + 0.6 * MM * sa;
+            let skirt = SPINE_PROUD - 0.3 * MM * ca;
             let segs = 10usize;
             let n = 4 * (segs as u32 + 1);
             let mut rows: Vec<(f32, f32, f32)> = vec![(0.0, -skirt, 0.0)]; // (inset, height, lean)
@@ -1254,7 +1308,7 @@ pub fn body(state: &DuoState, color: DeviceColor, logo: bool, flat: bool) -> Mes
         // Past the spine's ends the gap between the leaves is open, and flat there is a notch
         // between their rounded corners: a dark floor closes both, a little above the hinge
         // line, always wider than the gap at its depth so its long sides stay inside the leaves.
-        let z = 0.25 * MM - 1.5 * MM * ca;
+        let z = -0.12 * MM - 1.13 * MM * ca;
         let x = (sep + 1.5 * MM + 0.3 * MM * sa).min(SPINE_HALF_W - 0.4 * MM);
         let y = HALF_H - 0.6 * MM;
         for n in [-Vec3::Z, Vec3::Z] {
@@ -1304,7 +1358,7 @@ fn inner_surface_point(s: f32, y: f32, fold_deg: f32) -> (Vec3, Vec3) {
     let fold = fold_deg.clamp(0.0, 180.0);
     let alpha = ((180.0 - fold) * 0.5).to_radians();
     let sep = FOLD_GAP * alpha.sin();
-    let z_lift = 0.0012;
+    let z_lift = OLED_LIFT;
 
     if alpha < 1e-4 {
         return (Vec3::new(s, y, z_lift), Vec3::Z);
@@ -1333,9 +1387,17 @@ fn inner_surface_point(s: f32, y: f32, fold_deg: f32) -> (Vec3, Vec3) {
     let cubic = (end_dx - end_x) * 0.5;
     let linear = end_x - cubic;
     let x = sign * (linear * t + cubic * t * t * t);
-    let z = end_z - 0.5 * end_dz * (1.0 - t * t);
+    // Feed the film into the hinge cavity as the gap narrows. A quadratic
+    // alone loses almost half the film length at closure. This extra term
+    // vanishes with its slope at the rails and keeps the centre above the spine.
+    let feed = 0.47 * alpha.sin();
+    let u = 1.0 - t * t;
+    // Expand about the centre to avoid subtracting nearly equal depths
+    // when the bend is tight.
+    let centre_z = end_z - end_dz * (0.5 + feed);
+    let z = centre_z + end_dz * t * t * (0.5 + feed * (1.0 + u));
     let dx = linear + 3.0 * cubic * t * t;
-    let dz = end_dz * t;
+    let dz = end_dz * t * (1.0 + 4.0 * feed * u);
     let n = Vec3::new(-sign * dz, 0.0, dx).normalize();
     (Vec3::new(x, y, z), n)
 }
@@ -1392,12 +1454,19 @@ pub fn inner_screen(state: &DuoState) -> Mesh {
             let (sx, sy) = clamp_to_rrect(raw_x, raw_y);
             let (p, n) = inner_surface_point(sx, sy, state.fold_deg);
             let [u, v] = rotated_uv([(sx + hw) / (2.0 * hw), (hh - sy) / (2.0 * hh)], state.inner_rotation);
-            mesh.vertices.push(Vertex::new(
+            let mut vertex = Vertex::new(
                 pose_xf.transform_point3(p).into(),
                 (nm * n).normalize_or_zero().into(),
                 [u, v],
                 MAT_GLASS,
-            ));
+            );
+            // Unrotated physical coordinates for screen_color. The content may
+            // turn through 90° but neither the hinge nor the moving leaf does.
+            vertex.pbr = [sx / CREASE_HALF, sx / hw];
+            // Screen vertices carry no paint. Supply the height, aspect and
+            // hinge clearance for reflected rays in the two panels' planes.
+            vertex.color = [sy / hh, hw / hh, (FOLD_GAP - OLED_LIFT) / hw];
+            mesh.vertices.push(vertex);
         }
     }
 
@@ -1480,6 +1549,10 @@ pub fn outer_screen(state: &DuoState) -> Mesh {
     for p in &ring {
         mesh.vertices.push(Vertex::new(xf.transform_point3(Vec3::new(p.x, p.y, z)).into(), normal, uv_of(*p), MAT_GLASS));
     }
+    // How far each point is from the hinge edge, 0..1, whichever way up the picture is.
+    for v in std::iter::once((cx, 0)).chain(ring.iter().enumerate().map(|(i, p)| (p.x, i + 1))) {
+        mesh.vertices[v.1].pbr = [0.0, (x_max - v.0) / (2.0 * hw)];
+    }
     let n = ring.len() as u32;
     for i in 0..n {
         let a = 1 + i;
@@ -1540,6 +1613,48 @@ mod tests {
     }
 
     #[test]
+    fn oled_keeps_its_length_and_clears_the_spine() {
+        for angle in 0..=180 {
+            let point = |i: u32| inner_surface_point(CREASE_HALF * i as f32 / 96.0, 0.0, angle as f32).0;
+            let length: f32 = (0..96).map(|i| point(i).distance(point(i + 1))).sum();
+            assert!((length / CREASE_HALF - 1.0).abs() < 0.025, "film length at {angle}°");
+            assert!(point(0).z > 0.0, "spine contact at {angle}°");
+        }
+    }
+
+    #[test]
+    fn interrupted_handover_continues_from_the_visible_frame_and_stops_on_time() {
+        let open = FoldMarker { at: 0.0, pose: DuoPose::Open, fold_deg: 180.0, duration: 1.0, turned: false };
+        for at in [0.3, 0.51, 0.82, 0.98, 1.05] {
+            let close = FoldMarker { at, pose: DuoPose::Closed, fold_deg: 0.0, duration: 0.7, turned: false };
+            let sample = |keys: &[FoldMarker], t| sample_at(DuoPose::Closed, 0.0, keys, t);
+            let (before, light) = sample(&[open], at);
+            let (after, resumed) = sample(&[close, open], at + 1e-6);
+            assert!(before.pose_rot.dot(after.pose_rot).abs() > 0.999999);
+            assert!(before.center_offset.distance(after.center_offset) < 1e-5);
+            assert!((light.inner_lead - resumed.inner_lead).abs() < 1e-5);
+            assert!((light.inner_lag - resumed.inner_lag).abs() < 1e-5);
+            assert!((light.cover - resumed.cover).abs() < 1e-5);
+            assert_eq!(sample(&[open, close], at + close.duration), sample(&[], 0.0));
+        }
+    }
+
+    #[test]
+    fn hinge_coordinates_survive_content_rotation() {
+        let pose = state_at(DuoPose::Book, 120.0, &[], 0.0);
+        let original = inner_screen(&pose);
+        for turn in [0.25, 0.5, 0.75, 1.0] {
+            let rotated = inner_screen(&DuoState { inner_rotation: turn, ..pose });
+            assert!(original.vertices.iter().any(|v| v.pbr[0] < -1.0));
+            assert!(original.vertices.iter().any(|v| v.pbr[0] > 1.0));
+            for (a, b) in original.vertices.iter().zip(&rotated.vertices) {
+                assert_eq!(a.pbr, b.pbr);
+                assert_eq!(a.color, b.color);
+            }
+        }
+    }
+
+    #[test]
     fn bend_matches_leaf_positions_and_geometric_normals_at_every_angle() {
         for deg in 0..=180 {
             for sign in [-1.0, 1.0] {
@@ -1550,7 +1665,9 @@ mod tests {
                 assert!(n.dot(inside_n) > 0.9999, "normal seam at {deg}");
                 for i in 1..48 {
                     let x = sign * CREASE_HALF * i as f32 / 48.0;
-                    let (_, normal) = inner_surface_point(x, 0.0, deg as f32);
+                    let (point, normal) = inner_surface_point(x, 0.0, deg as f32);
+                    let clearance = OLED_LIFT + (point - p).dot(n);
+                    assert!(clearance > 0.02 * MM, "OLED intersects its support at {deg}°");
                     let (a, _) = inner_surface_point(x - 1e-5, 0.0, deg as f32);
                     let (b, _) = inner_surface_point(x + 1e-5, 0.0, deg as f32);
                     let tangent = (b - a).normalize();
@@ -1707,5 +1824,33 @@ mod tests {
         let book = [FoldMarker { at: 1.0, pose: DuoPose::Book, fold_deg: 110.0, duration: 0.8, turned: false }];
         assert_eq!(screens_at(DuoPose::Open, 180.0, &book, 1.4).inner_lead, 0.0);
         assert_eq!(screens_at(DuoPose::Tent, DuoPose::Tent.default_fold_deg(), &[], 0.0), DuoScreens { inner_lead: 1.0, inner_lag: 1.0, cover: 0.0 });
+    }
+
+    #[test]
+    fn hinge_shade_follows_the_angle() {
+        let at = |pose: DuoPose, fold: f32| {
+            let (state, screens) = sample_at(pose, fold, &[], 0.0);
+            hinge_shade(&state, screens)
+        };
+        // Flat, the inner display is clear; shut, the cover is.
+        let (open, shade) = at(DuoPose::Open, 180.0);
+        assert!(shade.inner.abs() < 1e-4 && open.inner_lead == 0.0 && open.inner_lag == 0.0);
+        let (shut, shade) = at(DuoPose::Closed, 0.0);
+        assert!(shade.cover.abs() < 1e-4 && shut.cover == 0.0);
+        // It comes in steadily with the angle, held still at any of them, and never jumps.
+        let mut last = at(DuoPose::Book, 180.0);
+        for step in 1..=360 {
+            let now = at(DuoPose::Book, 180.0 - step as f32 * 0.5);
+            assert!(now.1.inner >= last.1.inner && now.1.cover <= last.1.cover, "{step}");
+            assert!((now.1.inner - last.1.inner).abs() < 0.05 && (now.1.cover - last.1.cover).abs() < 0.05, "{step}");
+            last = now;
+        }
+        // Laid across the hinge each half is a screen to read: no shade, and lit as it was.
+        for pose in [DuoPose::Tabletop, DuoPose::Handheld, DuoPose::Tent] {
+            let (state, screens) = sample_at(pose, pose.default_fold_deg(), &[], 0.0);
+            let (now, shade) = hinge_shade(&state, screens);
+            assert_eq!(now, screens);
+            assert_eq!(shade, HingeShade { inner: 0.0, cover: 0.0 });
+        }
     }
 }

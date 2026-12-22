@@ -410,7 +410,9 @@ extension Review {
 
     /// A shape's name for messages about a shape other than the canvas's.
     static func shapeName(_ a: OutputAspect) -> String {
-        a.isAppStore ? "the App Store shape" : a.rawValue
+        if a.isAppStore { return "the App Store preview shape" }
+        if a.isAppStoreScreenshot { return "the App Store screenshot shape" }
+        return a == .custom ? "the custom canvas shape" : a.rawValue
     }
 
     /// `canvas`: the shape on the canvas. Issues in any other shape say which. `device`: where the

@@ -4,7 +4,7 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// Extra 3D device tracks stacked directly under the primary video track on the timeline.
-/// Each track has its own filmstrip bar that can be clicked to select, dragged horizontally to
+/// Each track has its own solid clip bar that can be clicked to select, dragged horizontally to
 /// shift when it appears, or trimmed at either edge.
 struct DeviceTracksView: View {
     @Environment(AppModel.self) private var model
@@ -71,6 +71,7 @@ private struct DeviceTrackRow: View {
     /// How far the clip is dragged up or down: a row's height or more moves it to that row.
     @State private var dragY: CGFloat = 0
     @State private var trimEdge: (leading: Bool, start: Double, duration: Double, sourceIn: Double)?
+    @State private var hovering = false
 
     /// A screenshot has no frames to trim into: its leading edge only changes when it appears.
     private var isStill: Bool {
@@ -78,55 +79,33 @@ private struct DeviceTrackRow: View {
     }
 
     private var selected: Bool { model.isSelected(.deviceTrack(track.id)) }
-    /// A device track's bar colour: a quiet slate, apart from the bars of moves and overlays.
-    static let tint = Color(red: 0.32, green: 0.38, blue: 0.52)
     private var height: CGFloat { DeviceTracksView.rowHeight }
 
     var body: some View {
         let x0 = scale.x(track.start)
         let w = max(24, scale.x(track.start + track.duration) - x0)
-        let r = TimelineMetrics.radius
-        let poster = preview.extraPosters[track.id] ?? preview.extraFilmstrips[track.id]?.first
-        // The poster at the bar's height, as wide as its shape makes it (never more than half the bar).
-        let posterWidth: CGFloat = poster.map { min(w * 0.5, height * CGFloat($0.width) / CGFloat(max(1, $0.height))) } ?? 0
 
         ZStack(alignment: .topLeading) {
             Color.clear.frame(width: scale.width, height: height).allowsHitTesting(false)
 
             ZStack(alignment: .topLeading) {
-                // A solid bar with the recording's first frame at its start: calmer than a second
-                // wall of frames under Device 1's, and the chip says what it is.
-                ZStack(alignment: .leading) {
-                    Rectangle().fill(Self.tint.opacity(track.hidden ? 0.22 : 0.55))
-                    if let poster {
-                        Image(decorative: poster, scale: 1)
-                            .resizable()
-                            .aspectRatio(contentMode: .fill)
-                            .frame(width: posterWidth, height: height)
-                            .clipped()
-                            .opacity(track.hidden ? 0.35 : 1)
-                    }
-                }
-                .clipShape(RoundedRectangle(cornerRadius: r, style: .continuous))
+                VideoClipSurface(tint: VideoTrack.clipTint, selected: selected, hovering: hovering)
+                    .opacity(track.hidden ? 0.45 : 1)
 
-                // Its name, length and state in the same chip as a video clip's.
+                // Its name, length and state in the same inline label as a video clip's.
                 ClipChip(name: track.name, seconds: track.duration, speed: nil,
                          symbol: track.isFaceCam ? "person.crop.circle" : track.linked ? "link" : "iphone.gen3",
-                         symbolTint: track.linked ? Color.accentColor : .white,
+                         symbolTint: track.linked ? Color.accentColor : .secondary,
                          marks: (track.rotationMarkers.isEmpty ? [] : ["rotate.right"]) + (track.hidden ? ["eye.slash.fill"] : []),
-                         leading: posterWidth + 6)
+                         leading: 10, trailing: 10, availableWidth: w)
 
                 // Its own cuts (split, deleted, sped-up or frozen parts).
                 ForEach(model.deviceTrackCuts(track), id: \.self) { t in
-                    Rectangle().fill(Color.black.opacity(0.7))
+                    Rectangle().fill(Color.black.opacity(0.6))
                         .frame(width: 2, height: height)
                         .offset(x: scale.x(t) - x0 - 1)
                         .allowsHitTesting(false)
                 }
-
-                // Border & selection highlight.
-                RoundedRectangle(cornerRadius: r, style: .continuous)
-                    .strokeBorder(selected ? Color.accentColor : Color.white.opacity(0.24), lineWidth: selected ? 2 : 1)
 
                 // Trim handles on leading and trailing edges.
                 edgeHandle(leading: true)
@@ -138,6 +117,7 @@ private struct DeviceTrackRow: View {
             // Hit area and gestures go on the bar before it's offset: a content shape added after
             // .offset stays at the unshifted frame, so clicks would land on the empty lane at 0.
             .contentShape(Rectangle())
+            .onHover { hovering = $0 }
             .onTapGesture {
                 model.select(.deviceTrack(track.id))
             }

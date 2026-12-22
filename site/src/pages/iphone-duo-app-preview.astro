@@ -1,0 +1,236 @@
+---
+import DownloadArrowIcon from '../components/DownloadArrowIcon.astro';
+import SubpageCloser from '../components/SubpageCloser.astro';
+import SubpageLayout from '../layouts/SubpageLayout.astro';
+import { breadcrumbSchema, faqSchema, SITE } from '../data/site';
+
+const APPLE_PREVIEW_SPECS = 'https://developer.apple.com/help/app-store-connect/reference/app-information/app-preview-specifications';
+const APPLE_SHOT_SPECS = 'https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications';
+const APPLE_GUIDELINES = 'https://developer.apple.com/app-store/review/guidelines/#accurate-metadata';
+const FORUM_THREAD = 'https://developer.apple.com/forums/thread/849757';
+
+const CMD_PORTRAIT = `ffmpeg -i duo-recording.mov \\
+  -f lavfi -i anullsrc=r=48000:cl=stereo -map 0:v -map 1:a -shortest -t 30 \\
+  -vf "scale=886:1920:force_original_aspect_ratio=decrease,pad=886:1920:-1:-1:color=black,setsar=1,fps=30" \\
+  -c:v libx264 -profile:v high -level 4.0 -pix_fmt yuv420p -b:v 11M -maxrate 12M -bufsize 24M \\
+  -c:a aac -b:a 256k -movflags +faststart duo-preview.mp4`;
+
+const FAQS = [
+  {
+    q: 'What size is an iPhone Duo app preview video?',
+    a: '886×1920 in portrait or 1920×886 in landscape, the same as other recent iPhones. The Duo screen sizes on Apple\'s page (2034×1398 and 2853×2007) are for reference only.',
+  },
+  {
+    q: 'Can I upload a preview at 1398×2034 or 2007×2853?',
+    a: 'No. Those are iPhone Duo screenshot sizes. For video, Apple lists only 886×1920 and 1920×886 for iPhone Duo.',
+  },
+  {
+    q: 'Are iPhone Duo previews or screenshots required?',
+    a: 'App previews are optional. Apple says iPhone Duo screenshots will be required from April 2027 for any app using the iOS 27.1 SDK or later.',
+  },
+  {
+    q: 'Can I show the phone folding in my App Store preview?',
+    a: 'Apple\'s guideline 2.3.4 says previews may only use video screen captures of the app itself, so keep a 3D phone folding out of the App Store file. Use that version on your website and social posts.',
+  },
+] as const;
+
+const schemaGraph = [
+  breadcrumbSchema([
+    { name: SITE.name, url: `${SITE.url}/` },
+    { name: 'App Store Preview Videos', url: `${SITE.url}/app-store-preview-video` },
+    { name: 'iPhone Duo App Previews', url: `${SITE.url}/iphone-duo-app-preview` },
+  ]),
+  {
+    '@type': 'TechArticle',
+    headline: 'iPhone Duo app preview video size, and how to fit it',
+    url: `${SITE.url}/iphone-duo-app-preview`,
+    image: `${SITE.url}/media/duo-preview-fitted.webp`,
+    datePublished: '2026-12-21',
+    dateModified: '2026-12-21',
+    author: { '@id': `${SITE.url}/#organization` },
+    publisher: { '@type': 'Organization', '@id': `${SITE.url}/#organization`, name: SITE.name, url: `${SITE.url}/` },
+  },
+  faqSchema(FAQS),
+];
+---
+<SubpageLayout
+  title="iPhone Duo App Preview Video Size: 886×1920 | Bezelcut"
+  description="iPhone Duo app previews must be 886×1920 or 1920×886, which fits neither Duo screen. See what stretching, cropping and fitting do, with a tested command."
+  ogTitle="iPhone Duo app preview video size, and how to fit it"
+  ogImageAlt="Bezelcut — iPhone Duo app preview guide"
+  canonicalPath="/iphone-duo-app-preview"
+  schemaGraph={schemaGraph}
+>
+  <main id="main">
+    <section class="lp-hero" aria-labelledby="lp-h1">
+      <div class="wrap">
+        <nav class="lp-crumb" aria-label="Breadcrumb">
+          <a href="/">Bezelcut</a>
+          <span aria-hidden="true">/</span>
+          <a href="/app-store-preview-video">App Store previews</a>
+          <span aria-hidden="true">/</span>
+          <span>iPhone Duo</span>
+        </nav>
+        <div class="lp-hero-grid">
+          <div class="lp-hero-copy">
+            <h1 id="lp-h1">iPhone Duo app preview size, and how to fit it.</h1>
+            <p class="hero-lede">Apple accepts <strong>886×1920</strong> in portrait or <strong>1920×886</strong> in landscape. Neither matches a Duo screen, so your recording has to be fitted or cropped first.</p>
+            <div class="lp-hero-cta">
+              <div class="cta-row" style="justify-content: flex-start;">
+                <a class="btn-primary btn-hero" href="#fit-h"><span>See how to fit it</span></a>
+                <a class="btn-outline-ink btn-hero" href="/tools/app-store-preview-checker">Check a video</a>
+              </div>
+              <p class="hero-meta">Checked against Apple's specs on 21 December 2026</p>
+            </div>
+          </div>
+          <div class="lp-media-frame">
+            <video data-src="/media/v3/feat-duo.mp4" poster="/media/v3/feat-duo.webp" width="1280" height="720" muted loop playsinline preload="none" data-auto aria-label="An iPhone Duo unfolding in 3D, made in Bezelcut"></video>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="sizes-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="sizes-h">iPhone Duo sizes for App Store Connect.</h2>
+          <p>Screenshots and videos use different sizes. Mixing them up is the easy mistake.</p>
+        </div>
+        <div class="lp-table-wrap">
+          <table class="lp-table">
+            <thead>
+              <tr><th>What you upload</th><th>Portrait</th><th>Landscape</th><th>Shape</th></tr>
+            </thead>
+            <tbody>
+              <tr><td>App preview video</td><td><strong>886×1920</strong></td><td><strong>1920×886</strong></td><td>About 2.17:1</td></tr>
+              <tr><td>Screenshot, outer display</td><td>1398×2034</td><td>2034×1398</td><td>About 1.45:1</td></tr>
+              <tr><td>Screenshot, inner display</td><td>2007×2853</td><td>2853×2007</td><td>About 1.42:1</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <p class="compare-note">Sources: Apple's <a href={APPLE_PREVIEW_SPECS} rel="noopener">app preview specifications</a> and <a href={APPLE_SHOT_SPECS} rel="noopener">screenshot specifications</a>. Previews also need to be 15–30 seconds, 30 fps at most and under 500 MB.</p>
+      </div>
+    </section>
+
+    <section class="lp-sec lp-sec-surface" aria-labelledby="fit-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="fit-h">Stretch, crop or fit?</h2>
+          <p>Here is one outer-display recording of a sample stargazing app, put into 886×1920 three ways.</p>
+        </div>
+        <div class="lp-cards">
+          <article class="lp-card">
+            <img src="/media/duo-preview-stretched.webp" width="590" height="1278" loading="lazy" decoding="async" alt="Duo recording stretched to 886×1920: the text and Moon look squeezed" style="width: 100%; height: auto; border-radius: 12px;" />
+            <h3>Stretch: don't</h3>
+            <p>Everything is squeezed to about two thirds of its width. The Moon turns into an oval.</p>
+          </article>
+          <article class="lp-card">
+            <img src="/media/duo-preview-cropped.webp" width="590" height="1278" loading="lazy" decoding="async" alt="Duo recording cropped to 886×1920: the word Tonight is cut to night" style="width: 100%; height: auto; border-radius: 12px;" />
+            <h3>Crop: only if the edges are empty</h3>
+            <p>A centre crop loses about a third of the width. Here "Tonight" becomes "night".</p>
+          </article>
+          <article class="lp-card">
+            <img src="/media/duo-preview-fitted.webp" width="590" height="1278" loading="lazy" decoding="async" alt="Duo recording fitted inside 886×1920 with black space above and below" style="width: 100%; height: auto; border-radius: 12px;" />
+            <h3>Fit: the safe choice</h3>
+            <p>The whole screen shows at its true shape. The space above and below has room for a short title.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="inner-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="inner-h">For the inner display, go landscape.</h2>
+          <p>Fitted into 1920×886, a landscape inner-display recording is 1260×886, with 330 pixels free on each side. In a portrait preview the same recording shrinks to 886×623.</p>
+        </div>
+        <img src="/media/duo-preview-landscape.webp" width="1440" height="664" loading="lazy" decoding="async" alt="Inner-display recording fitted inside 1920×886, with black space at both sides" style="width: 100%; height: auto; border-radius: 18px;" />
+      </div>
+    </section>
+
+    <section class="lp-sec lp-sec-surface" aria-labelledby="cmd-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="cmd-h">Fit a recording with one command.</h2>
+          <p>With ffmpeg installed, this makes an 886×1920 H.264 file at 30 fps with a silent stereo track, and stops at 30 seconds. Your recording needs to be at least 15 seconds long.</p>
+        </div>
+        <pre class="duo-cmd" tabindex="0" aria-label="ffmpeg command"><code>{CMD_PORTRAIT}</code></pre>
+        <p class="compare-note">For landscape, swap <code>886:1920</code> for <code>1920:886</code> in both places. We ran both versions on Duo-sized recordings and checked the size, frame rate, codec and audio of the files. We have not uploaded them to App Store Connect.</p>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="know-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="know-h">Before you upload.</h2>
+        </div>
+        <div class="lp-cards">
+          <article class="lp-card">
+            <h3>It may not sit beside your screenshots</h3>
+            <p>Apple shows a preview in "A Closer Look" when its shape differs from your screenshots. The Duo's accepted video and screenshot sizes do differ, so plan for that. Apple doesn't spell out the Duo case.</p>
+          </article>
+          <article class="lp-card">
+            <h3>Watch it in App Store Connect</h3>
+            <p>A developer <a href={FORUM_THREAD} rel="noopener">reported on Apple's forum</a> that stretched Duo previews were accepted, with the distortion plain to see. An accepted upload doesn't mean it looks right.</p>
+          </article>
+          <article class="lp-card">
+            <h3>Keep the 3D phone for your website</h3>
+            <p>Apple's <a href={APPLE_GUIDELINES} rel="noopener">guideline 2.3.4</a> allows only screen captures of the app, plus narration and text. Save the folding phone for your site and social posts.</p>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="lp-sec lp-sec-surface" aria-labelledby="bz-h">
+      <div class="wrap">
+        <div class="lp-sec-head">
+          <h2 id="bz-h">Or make both versions in Bezelcut.</h2>
+          <p>Bezelcut records an iPhone Duo in the Simulator as it folds, then stages it on a 3D Duo for your website. It also has 886×1920 and 1920×886 App Store presets, in H.264 at 30 fps, and warns you if the length is outside 15–30 seconds.</p>
+        </div>
+        <a class="btn-primary btn-hero" href="/start?dl" data-get>
+          <DownloadArrowIcon />
+          <span>Download free for Mac</span>
+        </a>
+      </div>
+    </section>
+
+    <section class="lp-sec" aria-labelledby="faq-h">
+      <div class="wrap faq-grid">
+        <div class="faq-left">
+          <h2 id="faq-h">Common questions</h2>
+          <div class="lp-related">
+            <a href="/app-store-preview-video">App Store preview maker</a>
+            <a href="/tools/app-store-preview-checker">Free preview checker</a>
+            <a href="/ios-simulator-demo-video">iOS Simulator demos</a>
+          </div>
+        </div>
+        <div class="faq-list">
+          {FAQS.map((item, i) => (
+            <details open={i === 0}>
+              <summary>
+                <span>{item.q}</span>
+                <span class="faq-icon" aria-hidden="true"></span>
+              </summary>
+              <p>{item.a}</p>
+            </details>
+          ))}
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <SubpageCloser line1="Got a Duo recording?" line2="Turn it into a demo." />
+</SubpageLayout>
+
+<style>
+  .duo-cmd {
+    overflow-x: auto;
+    padding: 24px;
+    border-radius: 16px;
+    background: var(--ink);
+    color: #fff;
+    font-family: var(--mono);
+    font-size: 14px;
+    line-height: 24px;
+  }
+</style>

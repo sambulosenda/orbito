@@ -118,7 +118,7 @@ if (cam && track && canvas && canvas.getContext && !reducedMotion.matches) {
     new Promise<void>((resolve) => {
       const img = new Image();
       img.decoding = 'async';
-      img.src = `/media/v3/scrub/${size}/${String(i + 1).padStart(3, '0')}.webp`;
+      img.src = `/media/v4/scrub/${size}/${String(i + 1).padStart(3, '0')}.webp`;
       img.decode().then(
         () => {
           frames[i] = img;
@@ -146,22 +146,18 @@ if (cam && track && canvas && canvas.getContext && !reducedMotion.matches) {
   fit();
   load(0).then(() => draw(true));
   addEventListener('resize', () => { fit(); kick(); }, { passive: true });
-  addEventListener('scroll', kick, { passive: true });
-
-  const begin = () => (window.requestIdleCallback || setTimeout)(loadAll);
-  if (document.readyState === 'complete') begin();
-  else addEventListener('load', begin, { once: true });
+  addEventListener('scroll', () => { if (inView) loadAll(); kick(); }, { passive: true });
 
   if (hasIO) {
     new IntersectionObserver(
       (entries) => {
         inView = entries[0].isIntersecting;
         if (inView) {
-          loadAll();
+          if (scrollY > 0) loadAll(); // the frames wait for the first scroll, so the hero loads first
           kick();
         }
       },
-      { rootMargin: '200px 0px' },
+      { rootMargin: '300px 0px' },
     ).observe(track);
   } else {
     inView = true;
@@ -182,8 +178,8 @@ if (cam && track && canvas && canvas.getContext && !reducedMotion.matches) {
       });
       beats.forEach((b, i) => b.classList.toggle('is-on', i === index));
       const frame = tab.dataset.frame || '001';
-      poster.src = `/media/v3/scrub/1600/${frame}.webp`;
-      poster.srcset = `/media/v3/scrub/960/${frame}.webp 960w, /media/v3/scrub/1600/${frame}.webp 1600w`;
+      poster.src = `/media/v4/scrub/1600/${frame}.webp`;
+      poster.srcset = `/media/v4/scrub/960/${frame}.webp 960w, /media/v4/scrub/1600/${frame}.webp 1600w`;
       poster.style.objectPosition = frame === '031' || frame === '046' ? '50% 50%' : '';
       if (fill) fill.style.width = `${tab.dataset.pct || 0}%`;
     };
@@ -268,69 +264,53 @@ if (session && hasIO && !reducedMotion.matches) {
   seen.observe(session);
 }
 
-// ── Shapes: one frame that springs between the four export shapes. ──
-const morph = document.getElementById('morph');
-if (morph) {
-  const box = morph.querySelector<HTMLElement>('.morph-box')!;
-  const frame = document.getElementById('morphFrame')!;
-  const clips = [...frame.querySelectorAll<HTMLVideoElement>('video')];
-  const radios = [...morph.querySelectorAll<HTMLButtonElement>('[role="radio"]')];
-  let index = 0;
+// ── Phones get the tall Duo clip (set before the shared observer loads it). ──
+const duoVideo = document.getElementById('duoVideo') as HTMLVideoElement | null;
+if (duoVideo?.dataset.phone && matchMedia('(max-width: 720px)').matches) duoVideo.dataset.src = duoVideo.dataset.phone;
+
+// ── Shapes: the same demo in four shapes, playing in step. ──
+const shapesRow = document.getElementById('shapesRow');
+if (shapesRow && hasIO && canAutoplay()) {
+  const clips = [...shapesRow.querySelectorAll<HTMLVideoElement>('video')];
+  const lead = clips[0];
   let inView = false;
-  let timer = 0;
+  const ready = (v: HTMLVideoElement) =>
+    v.readyState >= 3
+      ? Promise.resolve()
+      : new Promise<void>((resolve) => v.addEventListener('canplay', () => resolve(), { once: true }));
 
-  const fit = () => {
-    const ar = Number(radios[index].dataset.ar);
-    const w = Math.min(box.clientWidth, box.clientHeight * ar);
-    frame.style.width = `${w}px`;
-    frame.style.height = `${w / ar}px`;
-  };
-  const playCurrent = () => {
-    clips.forEach((v, i) => {
-      if (i === index && inView && canAutoplay()) {
-        loadVideo(v);
-        v.play().catch(() => {});
-      } else {
-        v.pause();
+  new IntersectionObserver(
+    (entries, io) => {
+      if (!entries.some((e) => e.isIntersecting)) return;
+      io.disconnect();
+      clips.forEach((v) => { v.preload = 'auto'; loadVideo(v); });
+    },
+    { rootMargin: '600px 0px' },
+  ).observe(shapesRow);
+
+  new IntersectionObserver(
+    (entries) => {
+      inView = entries[entries.length - 1].isIntersecting;
+      if (!inView) {
+        clips.forEach((v) => v.pause());
+        return;
       }
-    });
-  };
-  const select = (i: number) => {
-    index = i;
-    radios.forEach((b, k) => {
-      b.setAttribute('aria-checked', String(k === i));
-      b.tabIndex = k === i ? 0 : -1;
-    });
-    clips.forEach((v, k) => v.classList.toggle('is-on', k === i));
-    fit();
-    playCurrent();
-  };
-  const stopTour = () => {
-    window.clearInterval(timer);
-    timer = -1;
-  };
+      clips.forEach(loadVideo);
+      Promise.all(clips.map(ready)).then(() => {
+        if (inView) clips.forEach((v) => v.play().catch(() => {}));
+      });
+    },
+    { threshold: 0.25 },
+  ).observe(shapesRow);
 
-  radios.forEach((b, i) => b.addEventListener('click', () => { stopTour(); select(i); }));
-  rove(radios, (i) => { stopTour(); select(i); });
-
-  morph.classList.add('is-live');
-  fit();
-  addEventListener('resize', fit, { passive: true });
-  if (hasIO) {
-    new IntersectionObserver(
-      (entries) => {
-        inView = entries[0].isIntersecting;
-        playCurrent();
-        if (inView && timer === 0 && canAutoplay()) {
-          timer = window.setInterval(() => select((index + 1) % radios.length), 3600);
-        } else if (!inView && timer > 0) {
-          window.clearInterval(timer);
-          timer = 0;
-        }
-      },
-      { threshold: 0.4 },
-    ).observe(box);
-  }
+  // Pull any clip that drifts back onto the first one, away from the loop point.
+  lead.addEventListener('timeupdate', () => {
+    const t = lead.currentTime;
+    if (t < 0.5 || t > lead.duration - 0.5) return;
+    clips.slice(1).forEach((v) => {
+      if (Math.abs(v.currentTime - t) > 0.12) v.currentTime = t;
+    });
+  });
 }
 
 // ── Templates: twelve names, one stage. ──
@@ -347,7 +327,7 @@ if (reelStage && reelTabs.length) {
   const play = (force: boolean) => {
     if (!inView || !(force || canAutoplay())) return;
     const mine = token;
-    const src = `/media/tpl-${reelTabs[index].dataset.slug}.mp4`;
+    const src = `${reelTabs[index].dataset.dir || '/media'}/tpl-${reelTabs[index].dataset.slug}.mp4`;
     if (video.getAttribute('src') !== src) video.src = src;
     video
       .play()
@@ -372,7 +352,7 @@ if (reelStage && reelTabs.length) {
     reelStage.classList.remove('is-playing');
     reelStage.classList.toggle('is-contain', tab.hasAttribute('data-contain'));
     video.pause();
-    poster.src = `/media/tpl-${tab.dataset.slug}.webp`;
+    poster.src = `${tab.dataset.dir || '/media'}/tpl-${tab.dataset.slug}.webp`;
     poster.alt = `${(tab.textContent || '').trim()} template preview: ${tab.dataset.desc || ''}`;
     desc.textContent = tab.dataset.desc || '';
     play(byUser);
@@ -401,6 +381,63 @@ if (reelStage && reelTabs.length) {
   }
 }
 
+// ── Devices: one stage that tours the clips; a chip picks one and stops the tour. ──
+const devStage = document.getElementById('devStage');
+const devTabs = [...document.querySelectorAll<HTMLButtonElement>('#devTabs [role="tab"]')];
+if (devStage && devTabs.length) {
+  const clips = [...devStage.querySelectorAll<HTMLElement>('.dev-clip')];
+  const vids = clips.map((c) => c.querySelector('video')!);
+  let index = 0;
+  let inView = false;
+  let touring = true;
+
+  const play = (force: boolean) => {
+    vids.forEach((v, k) => { if (k !== index) v.pause(); });
+    if (!inView || !(force || canAutoplay())) return;
+    const v = vids[index];
+    loadVideo(v);
+    v.loop = !touring;
+    v.play().catch(() => {});
+    // Warm the next clip so the crossfade lands on a moving picture.
+    if (touring) {
+      const next = vids[(index + 1) % vids.length];
+      next.preload = 'auto';
+      loadVideo(next);
+    }
+  };
+  const select = (i: number, byUser: boolean) => {
+    if (byUser) touring = false;
+    if (i !== index) vids[i].currentTime = 0;
+    index = i;
+    devTabs.forEach((t, k) => {
+      t.setAttribute('aria-selected', String(k === i));
+      t.tabIndex = k === i ? 0 : -1;
+    });
+    clips.forEach((c, k) => c.classList.toggle('is-on', k === i));
+    devStage.setAttribute('aria-labelledby', devTabs[i].id);
+    play(byUser);
+  };
+
+  vids.forEach((v, k) => v.addEventListener('ended', () => {
+    if (touring && k === index) select((index + 1) % vids.length, false);
+  }));
+  devTabs.forEach((t, i) => t.addEventListener('click', () => select(i, true)));
+  rove(devTabs, (i) => select(i, true));
+
+  if (hasIO) {
+    new IntersectionObserver(
+      (entries) => {
+        inView = entries[0].isIntersecting;
+        if (inView) play(false);
+        else vids[index].pause();
+      },
+      { threshold: 0.3 },
+    ).observe(devStage);
+  } else {
+    inView = true;
+  }
+}
+
 // ── Nav: hairline once the page scrolls. ──
 const nav = document.getElementById('nav');
 if (nav) {
@@ -409,17 +446,92 @@ if (nav) {
   syncNav();
 }
 
-// ── Full film plays with sound on click, then shows native browser controls. ──
+// ── Hero: a silent colour loop; "Play the film" swaps in the full film with sound. ──
+const heroStage = document.getElementById('heroStage');
+const heroLoop = document.getElementById('heroLoop') as HTMLVideoElement | null;
+const heroPause = document.getElementById('heroPause') as HTMLButtonElement | null;
 const filmVideo = document.getElementById('filmVideo') as HTMLVideoElement | null;
 const filmPlay = document.getElementById('filmPlay');
-if (filmVideo && filmPlay) {
+if (heroStage && heroLoop && heroPause && filmVideo && filmPlay) {
+  let inView = false;
+  let stopped = false; // paused by the visitor
+  let filming = false;
+
+  const syncPause = () => {
+    heroPause.classList.toggle('is-stopped', stopped);
+    heroPause.setAttribute('aria-label', stopped ? 'Play the video' : 'Pause the video');
+  };
+  const syncLoop = () => {
+    if (!inView || stopped || filming || !canAutoplay()) {
+      heroLoop.pause();
+      return;
+    }
+    if (!heroLoop.getAttribute('src')) {
+      const phone = matchMedia('(max-width: 720px)').matches;
+      heroLoop.src = (phone ? heroLoop.dataset.phone : heroLoop.dataset.wide) || '';
+    }
+    heroLoop.play().catch(() => {});
+  };
+  heroLoop.addEventListener('playing', () => {
+    heroStage.classList.add('is-looping');
+    heroPause.hidden = filming;
+  });
+  heroPause.addEventListener('click', () => {
+    stopped = !stopped;
+    syncPause();
+    syncLoop();
+  });
+
+  if (hasIO) {
+    new IntersectionObserver(
+      (entries) => {
+        inView = entries[entries.length - 1].isIntersecting;
+        syncLoop();
+      },
+      { threshold: 0.1 },
+    ).observe(heroStage);
+  } else {
+    inView = true;
+    syncLoop();
+  }
+
+  const endFilm = () => {
+    filming = false;
+    filmVideo.pause();
+    filmVideo.hidden = true;
+    heroStage.classList.remove('is-film');
+    heroPause.hidden = !heroLoop.getAttribute('src');
+    syncLoop();
+  };
+  filmVideo.addEventListener('ended', () => {
+    if (!document.fullscreenElement) endFilm();
+  });
   filmPlay.addEventListener('click', () => {
-    if (!filmVideo.getAttribute('src') && filmVideo.dataset.src) filmVideo.src = filmVideo.dataset.src;
+    loadVideo(filmVideo);
+    filming = true;
+    syncLoop();
+    heroPause.hidden = true;
+    filmVideo.hidden = false;
     filmVideo.muted = false;
     filmVideo.controls = true;
-    filmVideo.closest('.film-frame')?.classList.add('is-playing');
+    heroStage.classList.add('is-film');
+    filmVideo.currentTime = 0;
     filmVideo.play().catch(() => {});
-    filmVideo.focus();
+    filmVideo.focus({ preventScroll: true });
+    heroStage.scrollIntoView({ block: 'center', behavior: reducedMotion.matches ? 'auto' : 'smooth' });
+  });
+}
+
+// ── Phones: the feature list opens on request (every item stays in the HTML). ──
+const kitCols = document.getElementById('kitCols');
+const kitToggle = document.getElementById('kitToggle');
+if (kitCols && kitToggle) {
+  kitCols.classList.add('is-short');
+  kitToggle.hidden = false;
+  kitToggle.addEventListener('click', () => {
+    const open = kitCols.classList.toggle('is-short') === false;
+    kitToggle.setAttribute('aria-expanded', String(open));
+    kitToggle.textContent = open ? 'Show fewer' : 'Show every feature';
   });
 }
 
