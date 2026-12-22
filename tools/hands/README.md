@@ -95,6 +95,13 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
 - `shades.py` makes the skins between and beyond the three painted ones (fair, brown, deep) from the
   app's own JPEGs: the nearest painting with its average brought to another tone. `install.sh` runs it.
 
+- `lid.py` poses the hand that opens a laptop (`lid.txt`): palm up, the fingers in a row under the
+  lip. Its lines are `point.py`'s, but the hand is aimed by its forearm, `tip` is the middle of the
+  index fingertip's ball, and after the lifting pose come three more, each after a `pose` line:
+  reaching in, high up with the lid, at ease as it leaves. The engine (`lid_hand.rs`) goes between
+  them, works out where the hand is from the lid's own angle, so finger and lid can't part, and
+  draws the forearm out longer: a laptop's picture is wider than an arm.
+
 - `clay.py` renders the hand in grey clay, at rest or holding its device as a grip says, to
   judge its shape with no skin to flatter it:
 

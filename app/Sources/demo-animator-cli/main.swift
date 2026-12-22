@@ -136,7 +136,7 @@ if let i = args.firstIndex(of: "--grain-all") { options.style.grainWholeFrame = 
 if let v = float("--vignette") { options.style.vignette = min(1, max(0, v)) }
 if let v = float("--vignette-softness") { options.style.vignetteSoftness = min(1, max(0, v)) }
 // --hand fair|light|medium|brown|dark|deep: a hand holds the phone, its thumb playing the taps; --hand-left: the
-// left hand; --no-second-hand: no other hand reaches in for the taps the thumb can't reach.
+// left hand (on a laptop the hand opens the lid); --no-second-hand: no other hand reaches in for the taps the thumb can't reach.
 if let v = take("--hand") {
     guard let skin = Hands.Skin.allCases.first(where: { $0.title.lowercased() == v.lowercased() }) else { print("--hand needs \(Hands.Skin.names)"); exit(2) }
     options.style.hand = skin.rawValue

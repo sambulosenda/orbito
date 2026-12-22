@@ -13,6 +13,7 @@ mod hardware;
 mod keyfont;
 pub mod laptop;
 pub mod laptop_model;
+mod lid_hand;
 pub mod measured;
 pub mod phone_model;
 mod galaxy_model;
@@ -234,8 +235,9 @@ struct GpuPointer {
     /// The hand in its own space (see `hand::HandModel::pointing`), and its fingers' limbs.
     own: Vec<mesh::Vertex>,
     limbs: Vec<hand::Limb>,
+    pose: hand::Pointer,
     /// Where it was last drawn (rounded), and the mesh there; none while it is out of the picture.
-    mesh: std::sync::Mutex<(Option<[i32; 5]>, Option<GpuMesh>)>,
+    mesh: std::sync::Mutex<(Option<[i32; 30]>, Option<GpuMesh>)>,
 }
 
 /// How far past the device a hand's shadow limbs go, in the device's units.
@@ -1504,11 +1506,16 @@ impl Engine {
     /// markers, on a laptop) over the opening as it enters.
     fn lid_open(&self, base: &laptop::LaptopBase, t: f64) -> f32 {
         let st = &self.cfg.style;
-        laptop::lid_open_with(&self.fold_markers, base.rest_deg(), t, |t| {
+        let keyed = |at: &dyn Fn(f64) -> f32| match self.hand {
+            Some(_) => laptop::lid_opened_by_hand(&self.fold_markers, base.rest_deg(), t, at),
+            None => laptop::lid_open_with(&self.fold_markers, base.rest_deg(), t, at),
+        };
+        keyed(&|t| {
             if !st.lid_intro {
                 return 1.0;
             }
-            laptop::lid_open_at((t - st.motion_delay.max(0.0) as f64).max(0.0) * st.motion_speed.clamp(0.25, 4.0) as f64)
+            let t = (t - st.motion_delay.max(0.0) as f64).max(0.0) * st.motion_speed.clamp(0.25, 4.0) as f64;
+            if self.hand.is_some() { laptop::lid_open_by_hand(t) } else { laptop::lid_open_at(t) }
         })
     }
 
@@ -1642,6 +1649,9 @@ impl Engine {
     fn hand_poses(&self, t: f64) -> (hand::Held, Option<hand::PointerPose>) {
         let Some(h) = &self.hand else { return (hand::Held::REST, None) };
         let (at, aspect) = (t + self.touch_offset, self.cfg.screen_aspect);
+        if self.dims.base.is_some() {
+            return (hand::Held { away: 1.0, ..hand::Held::REST }, None);        // (it opens the lid: `lid_hand`)
+        }
         let hold = h.hold.as_ref();
         let spans = self.hand_times();
         if self.is_duo() {
@@ -1665,6 +1675,20 @@ impl Engine {
         (hand::Held { away: hand::away(&spans, at), loose: hand::easing(&spans, &self.touches, at), ..thumb }, pointer)
     }
 
+    /// Where the hand that opens a laptop's lid is at `t` (its own space to the device's), while
+    /// it is in the picture.
+    fn lid_hand(&self, t: f64) -> Option<lid_hand::Opener> {
+        let (h, base) = (self.hand.as_ref()?, self.dims.base?);
+        let p = h.pointer.as_ref()?;
+        let st = &self.cfg.style;
+        let angle = |t: f64| self.lid_open(&base, t) * base.rest_deg();
+        let mut starts: Vec<f64> = self.fold_markers.iter().map(|m| m.at).collect();
+        if st.lid_intro {
+            starts.push(st.motion_delay.max(0.0) as f64 + laptop::HAND_WAIT / st.motion_speed.clamp(0.25, 4.0) as f64);
+        }
+        lid_hand::placement(&self.dims, &base, h.units[0], &lid_hand::openings(&starts, angle), angle, t, p.left)
+    }
+
     /// The screen a pointing hand presses at `t`: half its width and height, and how far out it is.
     fn pointed_screen(&self, t: f64) -> (glam::Vec2, f32) {
         let st = &self.cfg.style;
@@ -1684,8 +1708,9 @@ impl Engine {
         let Some(h) = &self.hand else { return Vec::new() };
         let (thumb, pointing) = self.hand_poses(t);
         let mut limbs = Vec::new();
-        if let (Some(p), Some(pose)) = (&h.pointer, pointing) {
-            let m = self.pointer_placement(h, p, pose, t);
+        if let Some((p, o)) = h.pointer.as_ref().and_then(|p| Some((p, self.lid_hand(t)?))) {
+            limbs.extend(h.model.pointing_limbs(&p.pose, &o.to).iter().map(|l| l.transformed(&o.place, h.units[0])));
+        } else if let Some((p, m)) = h.pointer.as_ref().and_then(|p| Some((p, self.pointer_placement(h, p, pointing?, t)))) {
             // The pointing hand's fingers are not the holding hand's: their parts are numbered apart.
             limbs.extend(p.limbs.iter().map(|l| hand::Limb { part: l.part + 10.0, ..l.transformed(&m, h.units[0]) }));
         }
@@ -1788,14 +1813,23 @@ impl Engine {
         }
         if let Some(p) = &h.pointer {
             let (_, screen_z) = self.pointed_screen(t);
-            let key = pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press].map(|v| (v * 20000.0).round() as i32));
+            let lid = self.lid_hand(t);
+            let round = |v: f32| (v * 20000.0).round() as i32;
+            let key = lid.map(|o| std::array::from_fn(|i| round(if i < 12 { o.place.col(i / 3)[i % 3] } else { o.to[(i - 12) / 6][(i - 12) % 6] * 0.05 }))).or(pointing.map(|pose| {
+                let v = [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press];
+                std::array::from_fn(|i| v.get(i).map_or(0, |v| round(*v)))
+            }));
             let mut guard = p.mesh.lock().unwrap_or_else(|e| e.into_inner());
             if guard.0 != key || (key.is_some() && guard.1.is_none()) {
-                let mesh = pointing.map(|pose| {
+                let mesh = lid.map(|o| {
+                    let mut own = h.model.pointing_as(&p.pose, &o.to);
+                    lid_hand::lengthen(&mut own);
+                    hand::moved_vertices(&own, &o.place, f32::NEG_INFINITY)
+                }).or_else(|| pointing.map(|pose| {
                     let glass = screen_z + 0.0002 * h.units[0];
-                    let mesh = hand::pointing_vertices(&p.own, h.model.tip(2), &self.pointer_placement(h, p, pose, t), glass, 0.001 * h.units[0]);
-                    upload_vertices(&self.device, &mesh, &h.triangles[p.left as usize], "pointing hand")
-                });
+                    hand::pointing_vertices(&p.own, h.model.tip(2), &self.pointer_placement(h, p, pose, t), glass, 0.001 * h.units[0])
+                }));
+                let mesh = mesh.map(|mesh| upload_vertices(&self.device, &mesh, &h.triangles[p.left as usize], "pointing hand"));
                 *guard = (key, mesh);
             }
         }
@@ -1823,9 +1857,11 @@ impl Engine {
             });
             let pointer = s.pointer.map(|(pointer, left)| {
                 let (own, limbs) = s.model.pointing(&pointer);
-                GpuPointer { left, own: own.vertices, limbs, mesh: std::sync::Mutex::new((None, None)) }
+                GpuPointer { left, own: own.vertices, limbs, pose: pointer, mesh: std::sync::Mutex::new((None, None)) }
             });
-            let height = hold.as_ref().map_or(s.device_height, |h| h.grip.device_height).max(1e-3);
+            // (a laptop's lid is 212 mm tall, its size's own scale over that)
+            let laptop = self.dims.base.map(|_| 0.212 / self.dims.hardware_scale);
+            let height = laptop.unwrap_or_else(|| hold.as_ref().map_or(s.device_height, |h| h.grip.device_height)).max(1e-3);
             let triangles = [false, true].map(|left| {
                 let indices = s.model.triangles(left);
                 (self.device.create_buffer_init(&wgpu::util::BufferInitDescriptor {

@@ -3,7 +3,8 @@ import SwiftUI
 
 /// A hand holding the phone (or an iPad, or the Duo): its thumb plays the recording's taps, and a
 /// second hand reaches in for the ones the thumb can't reach. Only round a 3D device. It holds the phone throughout, or
-/// reaches in to take it and lets go again at the times given (`AppModel.hands`).
+/// reaches in to take it and lets go again at the times given (`AppModel.hands`). A laptop's hand
+/// opens its lid.
 struct DeviceHandSection: View {
     @Environment(AppModel.self) private var model
 
@@ -29,7 +30,31 @@ struct DeviceHandSection: View {
                 }
             }
             .help("A hand holds the phone and its thumb plays the recording's taps.")
+        } else if Hands.opensLid(model.style) {
+            InspectorSection("Hand", id: "deviceHand", isOn: Binding(
+                get: { model.style.hand != 0 },
+                set: { model.style.hand = $0 ? Hands.Skin.medium.rawValue : 0 })) {
+                HandSkinRow()
+                InspectorSegmented("Opens With", selection: $model.style.handLeft,
+                                   items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
+                Text("The hand comes in when the lid opens from shut: with Open the Lid on, or at a lid key.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .help("A hand reaches in, opens the laptop's lid and leaves.")
         }
+    }
+}
+
+private struct HandSkinRow: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var model = model
+        InspectorSwatches(title: "Skin", selection: $model.style.hand, items: Hands.Skin.allCases.map {
+            SwatchItem(value: $0.rawValue, name: $0.title, color: Color(.sRGB, red: $0.tone.red / 255, green: $0.tone.green / 255, blue: $0.tone.blue / 255))
+        })
     }
 }
 
@@ -39,9 +64,7 @@ private struct HandLookRows: View {
 
     var body: some View {
         @Bindable var model = model
-        InspectorSwatches(title: "Skin", selection: $model.style.hand, items: Hands.Skin.allCases.map {
-            SwatchItem(value: $0.rawValue, name: $0.title, color: Color(.sRGB, red: $0.tone.red / 255, green: $0.tone.green / 255, blue: $0.tone.blue / 255))
-        })
+        HandSkinRow()
         // The Duo is held by the half that stays still as it opens: the right one.
         if model.style.deviceSize != .duo {
             InspectorSegmented("Holds With", selection: $model.style.handLeft,

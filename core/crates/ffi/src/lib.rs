@@ -2459,7 +2459,7 @@ static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
 /// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
 /// `hand_<skin>.png` for each skin (any of the pictures may be a JPEG), `grip.txt` and one more
 /// `grip_<phone>.txt` for each other phone, `side*.txt` for those on their sides, `tablet_*.txt`,
-/// `duo*.txt`, and `pointer.txt`. Set once at launch; without it no style shows a hand.
+/// `duo*.txt`, `lid.txt` and `pointer.txt`. Set once at launch; without it no style shows a hand.
 #[uniffi::export]
 pub fn set_hand_folder(path: String) {
     *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
@@ -2481,7 +2481,10 @@ struct HandConfig {
     thumb: bool,
 }
 
-/// The hand a style asks for: only round a 3D phone or tablet. `aspect` is the screen's: a phone
+/// The file of the hand that opens a laptop's lid: a `Pointer`, not a grip.
+const LID: &str = "lid.txt";
+
+/// The hand a style asks for: only round a 3D phone or tablet, or to open a laptop. `aspect` is the screen's: a phone
 /// turned on its side and a tablet are held by their side edge.
 fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     let skin = match style.hand {
@@ -2500,6 +2503,10 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     if style.device_size == DeviceSize::Duo {
         // By its right half, with the right hand: the left one would have to let go as it opens.
         return Some(HandConfig { folder, skin, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false });
+    }
+    if matches!(style.device_size, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled) {
+        // Nothing to hold: the hand opens the lid.
+        return Some(HandConfig { folder, skin, grip: LID, left: style.hand_left, pointer: true, thumb: false });
     }
     let (upright, sideways) = match style.device_size {
         DeviceSize::Pro => ("grip.txt", "side.txt"),
@@ -2534,6 +2541,22 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
     let skin = hand_picture(&c.folder, c.skin)?;
     if (skin.1, skin.2) != (assets.detail.1, assets.detail.2) {
         return Err(format!("{}: not the size of the hand's detail map", c.skin));
+    }
+    if c.grip == LID {
+        let text = std::fs::read_to_string(std::path::Path::new(&c.folder).join(LID)).map_err(|e| format!("{LID}: {e}"))?;
+        engine.set_hand(Some(engine::HandSetup {
+            model: assets.model.clone(),
+            hold: None,
+            hold_tall: None,
+            thumb: false,
+            pointer: Some((engine::hand::Pointer::parse(&text)?, c.left)),
+            device_height: 0.212,
+            skin_rgba: &skin.0,
+            detail_rgba: &assets.detail.0,
+            skin_width: skin.1,
+            skin_height: skin.2,
+        }));
+        return Ok(());
     }
     // The phone's own grip, or the usual one where the folder has none.
     let grip = hand_grip(&c.folder, c.grip).or_else(|e| if c.grip.starts_with("grip_") { hand_grip(&c.folder, "grip.txt") } else { Err(e) })?;

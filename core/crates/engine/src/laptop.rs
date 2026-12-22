@@ -35,6 +35,30 @@ pub fn lid_open_at(t: f64) -> f32 {
     (1.0 - (1.0 - u).powi(3)) as f32
 }
 
+/// `lid_open_at` for a lid a hand opens (`lid_hand`): it waits for the hand to come, then goes at
+/// a hand's pace, as a lid key does.
+pub const HAND_WAIT: f64 = 0.7;
+pub fn lid_open_by_hand(t: f64) -> f32 {
+    let u = ((t - HAND_WAIT) / 1.4).clamp(0.0, 1.0) as f32;
+    pushed(u, 92.0, 1.4)
+}
+
+/// A lid key's ease: how far of the way at `u` (0..1) of its time.
+fn eased(u: f32) -> f32 {
+    let s = u * u * (3.0 - 2.0 * u);
+    1.0 - (1.0 - s).powf(1.6)
+}
+
+/// `eased` for a lid a hand opens by `deg` degrees in `takes` seconds: it holds back a little as
+/// it comes off its magnets, and as the hand has let go of it before it is there, it swings a
+/// little past and settles back. It is there on time all the same.
+fn pushed(u: f32, deg: f32, takes: f64) -> f32 {
+    let hump = |from: f32, to: f32| (std::f32::consts::PI * ((u - from) / (to - from)).clamp(0.0, 1.0)).sin().powi(2);
+    // (a slow lid has no swing to it)
+    let past = 2.6 * (1.5 / takes.max(0.1) as f32).min(1.0);
+    eased(u - 0.035 * hump(0.02, 0.32)) + past / deg.max(1.0) * hump(0.70, 1.0)
+}
+
 /// The widest a lid opens, degrees from shut (a MacBook Pro's stops at about 135).
 pub const LID_MAX_DEG: f32 = 135.0;
 
@@ -44,6 +68,15 @@ pub const LID_MAX_DEG: f32 = 135.0;
 /// and landing softly, as a hand does it. Before the first marker the lid is where `base_at`
 /// (the opening as the laptop enters, or at rest) puts it.
 pub fn lid_open_with(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_at: impl Fn(f64) -> f32) -> f32 {
+    keyed(markers, rest_deg, t, base_at, false)
+}
+
+/// `lid_open_with`, a hand opening the lid wherever it opens from shut (`pushed`).
+pub fn lid_opened_by_hand(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_at: impl Fn(f64) -> f32) -> f32 {
+    keyed(markers, rest_deg, t, base_at, true)
+}
+
+fn keyed(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_at: impl Fn(f64) -> f32, hand: bool) -> f32 {
     let mut sorted: Vec<&crate::FoldMarker> = markers.iter().collect();
     sorted.sort_by(|a, b| a.at.partial_cmp(&b.at).unwrap_or(std::cmp::Ordering::Equal));
     let Some(first) = sorted.first() else { return base_at(t) };
@@ -59,8 +92,8 @@ pub fn lid_open_with(markers: &[crate::FoldMarker], rest_deg: f32, t: f64, base_
         let sample = sorted.get(i + 1).map_or(t, |next| t.min(next.at));
         let target = m.fold_deg.clamp(0.0, LID_MAX_DEG) / rest_deg.max(1.0);
         let u = (((sample - m.at) / m.duration.max(0.05)) as f32).clamp(0.0, 1.0);
-        let s = u * u * (3.0 - 2.0 * u);
-        open += (target - open) * (1.0 - (1.0 - s).powf(1.6));
+        let pushes = hand && open * rest_deg <= crate::lid_hand::SHUT && target * rest_deg >= crate::lid_hand::OPENED;
+        open += (target - open) * if pushes { pushed(u, (target - open) * rest_deg, m.duration) } else { eased(u) };
     }
     open
 }
@@ -1052,6 +1085,28 @@ mod tests {
             assert_eq!(feet, [true; 4]);
             assert_eq!(contacts, [true; 2]);
         }
+    }
+
+    /// Under a hand it goes a little past its angle and is back on it in time; without one, or
+    /// opening slowly, it doesn't (much).
+    #[test]
+    fn a_pushed_lid_swings_past_and_settles() {
+        let key = |at: f64, deg: f32, takes: f64| crate::FoldMarker { at, pose: crate::DuoPose::Open, fold_deg: deg, duration: takes, turned: false };
+        let top = |takes: f64, hand: bool| {
+            let keys = [key(0.0, 0.0, 0.05), key(1.0, 92.0, takes)];
+            let at = |t: f64| 92.0 * if hand { lid_opened_by_hand(&keys, 92.0, t, |_| 0.0) } else { lid_open_with(&keys, 92.0, t, |_| 0.0) };
+            assert!((at(1.0 + takes) - 92.0).abs() < 0.01 && at(1.0).abs() < 0.01);
+            // It never turns back before it is there.
+            let path: Vec<f32> = (0..=200).map(|i| at(1.0 + takes * i as f64 / 200.0)).collect();
+            assert!(path.windows(2).all(|w| w[1] >= w[0] - 1e-4 || w[0] > 92.0), "{path:?}");
+            path.iter().fold(0.0f32, |m, a| m.max(*a))
+        };
+        assert!((93.0..95.0).contains(&top(1.5, true)), "{}", top(1.5, true));
+        assert!(top(1.5, false) < 92.01 && top(5.0, true) < 92.9);
+        assert!((lid_open_by_hand(HAND_WAIT + 1.4) - 1.0).abs() < 1e-4);
+        // From half open, no hand has it.
+        let keys = [key(0.0, 50.0, 0.05), key(1.0, 92.0, 1.5)];
+        assert_eq!(lid_opened_by_hand(&keys, 92.0, 2.2, |_| 0.0), lid_open_with(&keys, 92.0, 2.2, |_| 0.0));
     }
 
     #[test]

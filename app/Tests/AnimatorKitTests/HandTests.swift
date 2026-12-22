@@ -131,7 +131,9 @@ final class HandTests: XCTestCase {
         XCTAssertTrue(Hands.holds(style))
         style.deviceSize = .laptop
         XCTAssertFalse(Hands.holds(style))
+        XCTAssertTrue(Hands.opensLid(style))
         style.deviceSize = .pro
+        XCTAssertFalse(Hands.opensLid(style))
         style.flat = true
         XCTAssertFalse(Hands.holds(style))
         style.flat = false
@@ -140,15 +142,15 @@ final class HandTests: XCTestCase {
     }
 
     /// The tool draws the hand beside the phone, each skin its own, the left hand on the other
-    /// side; and a laptop gets none.
+    /// side; and a laptop's opens its lid and is gone.
     func testTheToolDrawsTheHand() async throws {
         try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
         let folder = try scratchFolder(self)
         let clip = folder.appendingPathComponent("clip.mp4")
-        try await writeVideo(width: 1206, height: 2622, to: clip)
-        func still(_ name: String, _ extra: [String]) throws -> URL {
+        try await writeVideo(width: 1206, height: 2622, seconds: 5, to: clip)
+        func still(_ name: String, _ extra: [String], at time: String = "0.4") throws -> URL {
             let out = folder.appendingPathComponent(name + ".png")
-            let run = try runCLI([clip.path, out.path, "--res", "1080p", "--preset", "static", "--still-time", "0.4"] + extra)
+            let run = try runCLI([clip.path, out.path, "--res", "1080p", "--preset", "static", "--still-time", time] + extra)
             XCTAssertEqual(run.status, 0, run.output)
             return out
         }
@@ -159,9 +161,9 @@ final class HandTests: XCTestCase {
         XCTAssertGreaterThan(try difference(plain, light), 0.01, "no hand is drawn")
         XCTAssertGreaterThan(try difference(light, dark), 0.003, "the skins look the same")
         XCTAssertGreaterThan(try difference(light, left), 0.01, "the left hand is the right one")
-        let laptop = try still("laptop", ["--device-size", "laptop"])
-        let laptopHand = try still("laptop-hand", ["--device-size", "laptop", "--hand", "light"])
-        XCTAssertLessThan(try difference(laptop, laptopHand), 0.0005, "a hand holds a laptop")
+        let laptop = ["--device-size", "laptop"], hand = laptop + ["--hand", "light"]
+        XCTAssertGreaterThan(try difference(still("laptop", laptop, at: "0.65"), still("laptop-hand", hand, at: "0.65")), 0.01, "no hand opens the lid")
+        XCTAssertLessThan(try difference(still("open", laptop, at: "4"), still("open-hand", hand, at: "4")), 0.0005, "the hand stays")
         let bad = try runCLI([clip.path, folder.appendingPathComponent("o.png").path, "--hand", "green"])
         XCTAssertEqual(bad.status, 2)
     }

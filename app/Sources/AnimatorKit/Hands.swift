@@ -115,6 +115,12 @@ public enum Hands {
         }
     }
 
+    /// Whether a hand opens this device's lid: a 3D laptop's. It comes in as the lid opens from
+    /// shut (as the laptop enters, or at a lid key), pushes it up and leaves.
+    public static func opensLid(_ style: Style) -> Bool {
+        isAvailable && !style.flat && !style.screenOnly && style.deviceSize.isLaptop
+    }
+
     /// Whether the holding hand's thumb can press taps: on an upright phone. A phone on its side,
     /// an iPad and the Duo are held by their side edge, and the other hand presses them all.
     public static func thumbReaches(_ style: Style, displayAspect: Float) -> Bool {

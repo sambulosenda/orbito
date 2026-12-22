@@ -297,7 +297,7 @@ fn main() {
             hold: (pointer.as_deref() != Some("only")).then_some((grip, left)),
             hold_tall: std::fs::read_to_string(dir.join("duo_tall.txt")).ok().map(|text| engine::hand::Grip::parse(&text).expect("duo_tall")),
             thumb: std::env::var("THUMB").as_deref() != Ok("0"),
-            pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).expect("pointer")).expect("pointer"), !left)),
+            pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(std::env::var("POINTER_FILE").unwrap_or_else(|_| "pointer.txt".into()))).expect("pointer")).expect("pointer"), !left)),
             device_height: height,
             skin_rgba: &rgba,
             detail_rgba: &detail,

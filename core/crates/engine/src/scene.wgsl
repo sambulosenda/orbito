@@ -930,6 +930,17 @@ fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
         }
     }
     var out = shadow_at(d);
+    if (g.laptop_hinge.z > 0.5 && g.limb_n.x > 0.5) {
+        // The hand that opens a laptop, on the desk under it (as `vs_shadow` lays it out).
+        let up = vec3<f32>(0.0, g.laptop.y, g.laptop.x);
+        let s = (in.local.y / g.phone.y * 0.5 + 0.5) * g.laptop.z;
+        let q = vec3<f32>(in.local.x, g.laptop_hinge.x, g.laptop_hinge.y) + vec3<f32>(0.0, -g.laptop.x, g.laptop.y) * s - up * g.laptop.w;
+        let l = normalize((g.inv_model * vec4<f32>(g.light_dir.xyz, 0.0)).xyz);
+        let e = abs(in.local - vec2<f32>(0.0, g.refl.w)) / (g.phone.xy + vec2<f32>(SHADOW_MARGIN));
+        let near = 1.0 - smoothstep(0.7, 1.0, max(e.x, e.y));
+        let hand = (0.45 * limb_cover(q, up) + 0.5 * (1.0 - limb_light(q, l))) * near * g.shadow.x;
+        out = vec4<f32>(out.rgb * (1.0 - hand), 1.0 - (1.0 - out.a) * (1.0 - hand));
+    }
     if (g.stage.x > 0.5) {
         // On a 3D desk, SSAO already supplies the tight contact occlusion; keep cast shadow pure dark & soft.
         out = vec4<f32>(vec3<f32>(0.0), out.a * 0.62);

@@ -733,8 +733,8 @@ extension AgentBridge {
                 } else {
                     throw Refusal("BAD_REQUEST", "hand is none, \(Hands.Skin.names)")
                 }
-                if skin != 0, !Hands.holds(model.style) {
-                    throw Refusal("BAD_REQUEST", "Only a 3D phone or iPad can be held: not a laptop, a watch, a flat frame or the screen alone.")
+                if skin != 0, !Hands.holds(model.style), !Hands.opensLid(model.style) {
+                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid: not a watch, a desktop display, a flat frame or the screen alone.")
                 }
             }
             let left = args["hand_left"] as? Bool, second = args["hand_second"] as? Bool
@@ -1310,6 +1310,9 @@ extension AgentBridge {
             r["hand_second"] = st.handPointer
             r["hand_taps"] = Hands.Taps(st).rawValue
             if !model.hands.isEmpty { r["hand_times"] = model.hands.map { [r3(Float($0.start)), r3(Float($0.end))] } }
+        } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
+            r["hand"] = skin.title.lowercased()
+            r["hand_left"] = st.handLeft
         }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         r["screen_sharpen"] = r3(st.screenSharpen)
