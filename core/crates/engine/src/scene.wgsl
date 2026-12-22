@@ -1828,6 +1828,72 @@ fn duo_cover_glass(near: vec3<f32>, ndv: f32) -> vec3<f32> {
     return spec / (vec3<f32>(1.0) + spec / (0.028 + 0.14 * edge));
 }
 
+// What an anti-reflective cover glass adds over a camera: a small clear mirror of the studio,
+// rising at a glancing angle, rolled off so that a softbox square on leaves the glass black.
+fn camera_cover(near: vec3<f32>, ndv: f32) -> vec3<f32> {
+    let edge = pow(1.0 - saturate(ndv), 5.0);
+    let mirror = env_lod_tinted(near, env_lod(0.04), 0.15) * (0.0045 + 0.5 * edge) * vec3<f32>(0.94, 0.97, 1.0);
+    return mirror / (vec3<f32>(1.0) + mirror / (0.0055 + 0.3 * edge));
+}
+
+// A camera looked down into, `p` across its opening (a unit disc) and `ray` how far the view,
+// bent by the cover, moves over that disc for each unit of depth. In from the rim: the module's
+// face, a black gap, a ribbed cone running down to the front element, the element (`glass` its
+// radius), and the iris behind it. `tx`, `ty` and `n` are the disc's axes.
+fn camera_stack(p: vec2<f32>, ray: vec2<f32>, glass: f32, coat: vec3<f32>, tx: vec3<f32>, ty: vec3<f32>, n: vec3<f32>, v: vec3<f32>, aa: f32) -> vec3<f32> {
+    let mouth = mix(glass, 1.0, 0.62);
+    let gap = mix(glass, 1.0, 0.72);
+    let face = length(p - ray * 0.03);
+    var c = vec3<f32>(0.0042) * env_lod_tinted(n, ENV_LEVELS, 0.1);
+    c *= smoothstep(gap - aa, gap + aa, face) * (1.0 - smoothstep(0.97 - aa, 0.97 + aa, face));
+    // The cone: where the view meets it, found by stepping to the depth at that radius.
+    let foot = 0.30;
+    var q = p - ray * 0.12;
+    for (var i = 0; i < 4; i++) {
+        let down = clamp((mouth - length(q)) / max(mouth - glass, 1e-3), 0.0, 1.0);
+        q = p - ray * mix(0.05, foot, down);
+    }
+    let rad = length(q);
+    let out = (tx * q.x + ty * q.y) / max(rad, 1e-4);
+    let down = clamp((mouth - rad) / max(mouth - glass, 1e-3), 0.0, 1.0);
+    let ribs = 1.0 - smoothstep(0.012, 0.045, aa);
+    let turn = cos(rad * 150.0) * ribs;
+    let wall = normalize(n * 0.80 - out * (0.60 + 0.22 * turn));
+    let lit = env_lod_tinted(wall, ENV_LEVELS, 0.1) * 0.0055
+        + env_lod_tinted(reflect(-v, wall), env_lod(0.42), 0.0) * vec3<f32>(0.011, 0.011, 0.014);
+    let cone = lit / (vec3<f32>(1.0) + lit / 0.05) * mix(1.0, 0.5, down) * (1.0 + 0.14 * turn);
+    let on_cone = smoothstep(glass + 0.012 - aa, glass + 0.012 + aa, rad) * (1.0 - smoothstep(mouth - aa, mouth + aa, rad));
+    c += cone * on_cone;
+    // The front element, a dome at the cone's foot, and the elements behind it. Each mirrors the
+    // studio in its own curve and its own coating's colour, so they slide apart as it turns.
+    let e = (p - ray * foot) / glass;
+    let er = length(e);
+    let ea = aa / glass;
+    let slope = tx * e.x + ty * e.y;
+    let first = env_lod_tinted(reflect(-v, normalize(n + slope * 0.62)), env_lod(0.05), 0.0);
+    let e2 = (p - ray * (foot + 0.16)) / glass;
+    let second = env_lod_tinted(reflect(-v, normalize(n - (tx * e2.x + ty * e2.y) * 0.85)), env_lod(0.075), 0.0);
+    let e3 = (p - ray * (foot + 0.34)) / glass;
+    let third = env_lod_tinted(reflect(-v, normalize(n + (tx * e3.x + ty * e3.y) * 1.7)), env_lod(0.05), 0.0);
+    // Light held in the coating: deepest toward the edge, where it's looked through at a slant.
+    let held = coat * env_lod_tinted(n, ENV_LEVELS, 0.1) * (0.006 + 0.050 * er * er);
+    let warm = vec3<f32>(coat.r * 1.5 + 0.12, coat.g * 0.8, coat.b * 0.75);
+    let cool = vec3<f32>(coat.r * 0.35, coat.g * 1.2 + 0.10, coat.b * 1.1);
+    var glassy = held + first * coat * 0.030 + second * cool * 0.016;
+    // The iris, well down, and the last element's small bright return inside it.
+    let iris = 1.0 - smoothstep(0.40 - ea, 0.40 + ea, length(e3));
+    let blades = smoothstep(0.40, 0.44, length(e3)) * (1.0 - smoothstep(0.50, 0.56, length(e3)));
+    glassy *= 1.0 - 0.82 * iris;
+    glassy *= 1.0 - 0.45 * blades;
+    glassy += third * warm * 0.030 * iris;
+    glassy = glassy / (vec3<f32>(1.0) + glassy / 0.22);
+    // A fine bright line where the dome's edge is held.
+    let held_edge = smoothstep(0.90, 0.965, er) * (1.0 - smoothstep(0.985 - ea, 0.985 + ea, er));
+    glassy += lit * 1.8 * held_edge;
+    let on_glass = 1.0 - smoothstep(1.0 - ea, 1.0 + ea, er);
+    return mix(c, glassy, on_glass);
+}
+
 fn phone_color(in: VOut) -> vec3<f32> {
     let n = normalize(in.normal);
     var pro_display = false;
@@ -1883,6 +1949,57 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // (Its ceiling keeps it darker than a dark app's background round it: lighter, the
         // island was a grey pill on the screen.)
         c = in.color + min(env_lod_at(r, env_lod(0.09)) * mask_f * 0.30, vec3<f32>(0.004));
+    } else if (in.material > 5.25 && in.material < 5.5) {
+        // An Android phone's camera glass and what's under it: 5.3 a camera, 5.35 a periscope's
+        // window, 5.4 the plain black glass round them, 5.45 the flash. All but the flash share
+        // one unbroken reflection.
+        let determinant = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
+        let handedness = select(-1.0, 1.0, determinant >= 0.0);
+        let tx = normalize((world_dx * uv_dy.y - world_dy * uv_dx.y) * handedness);
+        let ty = normalize((world_dy * uv_dx.x - world_dx * uv_dy.x) * handedness);
+        // Bent toward straight down on its way through the cover.
+        let bent = vec2<f32>(dot(v, tx), dot(v, ty)) / 1.5;
+        let ray = bent / sqrt(max(1.0 - dot(bent, bent), 0.2));
+        let size = max(length(g.model[1].xyz) * max(g.phone.x, g.phone.y), 1e-4);
+        let at = (in.world - g.model[3].xyz) / size;
+        let b = dot(at, r);
+        let near = normalize(at + r * (sqrt(max(b * b - dot(at, at) + 4.0, 0.0)) - b));
+        if (in.material > 5.425) {
+            // The flash: a ribbed diffuser over an emitter in four parts, seen as soft petals.
+            let rad = length(in.uv);
+            let deep = in.uv - ray * 0.25;
+            let petals = deep.x * deep.y / max(dot(deep, deep), 0.02);
+            let ribs = cos(rad * 88.0) * (1.0 - smoothstep(0.02, 0.07, optic_aa));
+            let well = exp(-dot(deep, deep) * 5.0);
+            let tone = (0.80 + 0.12 * petals * exp(-dot(deep, deep) * 1.6) + 0.035 * ribs - 0.10 * smoothstep(0.80, 1.0, rad));
+            let body = mix(vec3<f32>(0.95, 0.95, 0.93), in.color, 0.35 + 0.65 * well) * tone;
+            let f_flash = fresnel(ndv, 0.04);
+            c = body * (env_lod_tinted(n, ENV_LEVELS, 0.6) * 1.0 + vec3<f32>(0.08)) * (1.0 - f_flash) + env_lod_tinted(near, env_lod(0.10), 0.3) * f_flash;
+        } else {
+            c = vec3<f32>(0.0012, 0.0012, 0.0014);
+            if (in.material < 5.325) {
+                c += camera_stack(in.uv, ray, in.pbr.x, in.color, tx, ty, n, v, optic_aa);
+            } else if (in.material < 5.375) {
+                // The periscope's window: a rounded frame, then the dark box behind it with the
+                // telephoto's own element down in it, more of it seen from one side.
+                let k = vec2<f32>(0.76, 1.0);
+                let box_at = abs(in.uv - ray * 0.05) - k + vec2<f32>(0.19);
+                let frame = length(max(box_at, vec2<f32>(0.0))) + min(max(box_at.x, box_at.y), 0.0) - 0.19;
+                let in_at = abs(in.uv - ray * 0.16) - k * 0.76 + vec2<f32>(0.10);
+                let hole = length(max(in_at, vec2<f32>(0.0))) + min(max(in_at.x, in_at.y), 0.0) - 0.10;
+                let room_light = env_lod_tinted(n, ENV_LEVELS, 0.1);
+                let on_frame = 1.0 - smoothstep(-0.03 - optic_aa, -0.03 + optic_aa, frame);
+                let in_hole = 1.0 - smoothstep(-optic_aa, optic_aa, hole);
+                c += vec3<f32>(0.0050) * room_light * on_frame * (1.0 - in_hole);
+                // A chamfer round the opening catches the light on the side facing it.
+                let lip = (1.0 - smoothstep(0.0, 0.03 + optic_aa, abs(hole)));
+                let toward = normalize(n - (tx * in.uv.x + ty * in.uv.y) * 0.9);
+                c += env_lod_tinted(reflect(-v, toward), env_lod(0.3), 0.0) * vec3<f32>(0.010) * lip;
+                let inside = camera_stack((in.uv - ray * 0.16) / 0.86, ray, 0.60, in.color, tx, ty, n, v, optic_aa);
+                c += inside * in_hole * 0.5;
+            }
+            c += camera_cover(near, ndv);
+        }
     } else if (in.material > 4.5 && in.material < 5.5) {
         let determinant = uv_dx.x * uv_dy.y - uv_dx.y * uv_dy.x;
         let handedness = select(-1.0, 1.0, determinant >= 0.0);
@@ -2166,7 +2283,10 @@ fn phone_color(in: VOut) -> vec3<f32> {
         // unbroken sweep across the ring of cover glass and the opening inside it.
         if (in.material > 5.5 && !backlit) {
             // Frosted glass: a soft substrate beneath a separate dielectric coat.
-            let coat_f = fresnel(ndv, 0.04) * select(1.0, PHONE_COAT, g.laptop_hinge.w < -0.5);
+            // (An Android phone's, a fifth past its kind, is etched finer: a full coat turned its
+            // black finishes mid grey.)
+            let etched = abs(in.material - 6.2) < 0.05;
+            let coat_f = fresnel(ndv, 0.04) * select(select(1.0, 0.34, etched), PHONE_COAT, g.laptop_hinge.w < -0.5);
             // (Etched, the coat blurs the studio to a sheen. Smoother, it showed a softbox's
             // edge as a line across the back when the device faced the light.)
             let coat_rough = sqrt(0.36 * 0.36 + spec_aa);

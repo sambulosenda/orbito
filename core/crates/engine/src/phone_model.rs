@@ -4,7 +4,7 @@
 //! width and height and corner, the body's half width and height and half thickness, the body's
 //! middle (y). Its colours are the maker's own, sampled into the vertices.
 
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3, Vec4};
 
 use crate::measured::{Colour, Raw};
 use crate::mesh::{srgb_to_linear, DeviceColor, DeviceSize, Mesh, PhoneDims, Vertex, MAT_COATED, MAT_CUTOUT, MAT_GLASS, MAT_GLAZED, MAT_PBR};
@@ -45,6 +45,9 @@ impl Fit {
     fn place(&self, p: Vec3) -> Vec3 {
         let q = Vec3::new(p.x * self.k.x, p.y * self.k.y, p.z * self.k.x.min(self.k.y));
         if self.landscape { Vec3::new(-q.y, q.x, q.z) } else { q }
+    }
+    fn matrix(&self) -> Mat4 {
+        Mat4::from_cols(self.place(Vec3::X).extend(0.0), self.place(Vec3::Y).extend(0.0), self.place(Vec3::Z).extend(0.0), Vec4::W)
     }
     fn turn(&self, n: Vec3) -> Vec3 {
         let q = Vec3::new(n.x / self.k.x, n.y / self.k.y, n.z / self.k.x.min(self.k.y)).normalize_or_zero();
@@ -200,6 +203,9 @@ impl PhoneModel {
     }
 
     pub fn body_with(&self, d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Option<[f32; 3]>, hide_notch: bool) -> Mesh {
+        if self.classes.iter().any(|&c| c >= crate::galaxy_model::FIRST) {
+            return self.galaxy_body(d, color, logo, custom_color, hide_notch);
+        }
         let f = self.fit_of(d);
         // Custom finishes start from the neutral Silver vertex map so per-vertex contrast
         // (antenna lines, Camera Control, buttons, ports) scales cleanly into any colour.
@@ -435,6 +441,34 @@ impl PhoneModel {
         Mesh { vertices, indices }
     }
 
+    /// Samsung's model: its parts in the drawn Galaxy's finishes.
+    fn galaxy_body(&self, d: &PhoneDims, color: DeviceColor, logo: bool, custom_color: Option<[f32; 3]>, hide_notch: bool) -> Mesh {
+        let f = self.fit_of(d);
+        let finish = crate::hardware::galaxy_finish(color, custom_color);
+        let given = &self.colours[0].pbr;
+        let vertices = self
+            .vertices
+            .iter()
+            .zip(&self.vertex_materials)
+            .map(|(v, &mi)| {
+                let (material, color, pbr, uv) = crate::galaxy_model::material(self.classes[mi as usize], &finish, [v[6], v[7]], given[mi as usize]);
+                Vertex {
+                    pos: f.place(Vec3::new(v[0], v[1], v[2])).into(),
+                    normal: f.turn(Vec3::new(v[3], v[4], v[5])).into(),
+                    uv,
+                    material,
+                    color: color.into(),
+                    pbr,
+                }
+            })
+            .collect();
+        let shown = |t: &&[u32]| !crate::galaxy_model::hidden(self.classes[self.vertex_materials[t[0] as usize] as usize], logo, hide_notch);
+        let indices = self.indices.chunks_exact(3).filter(shown).flatten().copied().collect();
+        let mut mesh = Mesh { vertices, indices };
+        crate::hardware::galaxy_details(&mut mesh, f.matrix(), &finish, self.half_depth);
+        mesh
+    }
+
     pub fn screen(&self, d: &PhoneDims) -> Mesh {
         let f = self.fit_of(d);
         let vertices = self
@@ -587,6 +621,35 @@ mod tests {
             let red = m.body_with(&d, colours[0], true, Some([0.8, 0.1, 0.1]), false);
             let glass = red.vertices.iter().zip(&m.vertex_materials).find(|(_, &i)| m.classes[i as usize] == 7).unwrap().0.color;
             assert!(glass[0] > glass[1] * 5.0, "{name} {glass:?}");
+        }
+    }
+
+    #[test]
+    fn samsungs_galaxy_stands_in_for_the_drawn_one() {
+        let Some(m) = bundled("galaxy-s26-ultra") else { return };
+        let extent = |b: &Mesh| b.indices.iter().map(|&i| Vec3::from(b.vertices[i as usize].pos)).fold((Vec3::MAX, Vec3::MIN), |(lo, hi), p| (lo.min(p), hi.max(p)));
+        for aspect in [1440.0 / 3120.0, 3120.0 / 1440.0] {
+            let d = m.dims(aspect, DeviceSize::Galaxy);
+            let drawn = PhoneDims::for_device(aspect, 0.134, false, DeviceSize::Galaxy);
+            assert!((d.half_w - drawn.half_w).abs() < 0.03 && (d.half_h - drawn.half_h).abs() < 0.03, "the drawn one's size: {d:?} {drawn:?}");
+            assert!((d.screen.x / d.screen.y - aspect).abs() < 1e-3, "the screen takes the recording's shape");
+            let body = m.body(&d, DeviceColor::CobaltViolet, true);
+            assert!(body.vertices.iter().all(|v| v.color.iter().chain(&v.pos).chain(&v.uv).chain(&v.normal).all(|x| x.is_finite())));
+            let (lo, hi) = extent(&body);
+            assert!(hi.z <= d.screen_z + 0.002 && lo.z < -d.half_depth - 0.03, "the cameras stand off the back, nothing off the screen");
+            // Five cameras and a flash, each drawn by the shader across the whole of its glass.
+            let reach = |kind: f32| body.vertices.iter().filter(|v| v.material == kind).map(|v| Vec2::from(v.uv).length()).fold(0.0, f32::max);
+            assert!((reach(crate::hardware::STACK) - 1.0).abs() < 0.01 && (reach(crate::hardware::FLASH) - 1.0).abs() < 0.01);
+            // Without its mark and its front camera there's less of it.
+            assert!(m.body(&d, DeviceColor::Black, false).indices.len() < body.indices.len());
+            assert!(m.body_with(&d, DeviceColor::Black, true, None, true).indices.len() < body.indices.len());
+        }
+        let d = m.dims(0.46, DeviceSize::Galaxy);
+        let sum = |b: Mesh| b.vertices.iter().map(|v| v.color[0] + v.color[1] * 3.0 + v.color[2] * 7.0).sum::<f32>();
+        use DeviceColor::*;
+        let all: Vec<f32> = [Black, CobaltViolet, White, SkyBlue, SilverShadow, PinkGold].map(|c| sum(m.body(&d, c, true))).into();
+        for i in 0..all.len() {
+            assert!(all[..i].iter().all(|a| (a - all[i]).abs() > 1.0), "two finishes look the same");
         }
     }
 }

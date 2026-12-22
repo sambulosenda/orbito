@@ -15,6 +15,7 @@ pub mod laptop;
 pub mod laptop_model;
 pub mod measured;
 pub mod phone_model;
+mod galaxy_model;
 pub mod monitor;
 pub mod monitor_xdr;
 pub mod stage;
@@ -3834,7 +3835,8 @@ fn device_flags(d: &mesh::PhoneDims) -> [f32; 4] {
         Some(b) => [b.hinge.x, b.hinge.y, 1.0, 0.0],
         None if d.model == mesh::DeviceSize::WatchUltra4 && !d.flat => [0.0, 0.0, watch::loop_lug(d).1, 0.0],
         None if d.model.monitor() => [0.0, 0.0, 0.0, 1.0],
-        None if d.measured_phone() => [0.0, 0.0, 0.0, -1.0],
+        // (Apple's phones, whose lighting was fitted to them; a Galaxy keeps the drawn one's.)
+        None if d.measured_phone() && d.model.iphone() => [0.0, 0.0, 0.0, -1.0],
         None => [0.0; 4],
     }
 }

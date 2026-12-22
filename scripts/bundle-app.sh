@@ -65,7 +65,8 @@ if [ -f "$REPO_ROOT/samples/sample.mp4" ]; then
 fi
 # Background wallpapers (made by scripts/make-wallpapers.py).
 ditto "$REPO_ROOT/app/Resources/Wallpapers" "$APP/Contents/Resources/Wallpapers"
-# Apple's own AR models of the MacBook Pro and iPhone 18 Pro, converted by scripts/device-model.
+# Apple's own models of the MacBook Pro and iPhones and Samsung's of the Galaxy, converted by
+# scripts/device-model.
 ditto "$REPO_ROOT/app/Resources/AppleModels" "$APP/Contents/Resources/AppleModels"
 # The hand that holds a phone (tools/hands builds it; README there). Without the folder the app
 # has no Hand section.
