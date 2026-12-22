@@ -50,24 +50,39 @@ pub const KEY_LEGEND: f32 = MAT_PBR + 0.2;
 /// on past its range. As a part of the material's number it became some other material there; from
 /// 0 down, it became a little metal.)
 pub fn key_leak(share: f32) -> f32 { -1.0 - share.clamp(0.0, 1.0) }
-/// How much of it the floor between the keys takes. (Lit as they are, the gaps were one flat
+/// How much of it the floor between the keys takes. (Any more, and the gaps were one flat
 /// grey, like paint.)
-pub const KEY_LEAK_FLOOR: f32 = 0.18;
+pub const KEY_LEAK_FLOOR: f32 = 0.35;
+
+fn smooth(x: f32, lo: f32, hi: f32) -> f32 {
+    let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
 
 /// How brightly the keys are lit (0..1) with the lid `open` (0 shut, 1 at rest): by the style's
 /// own level, or by how dark the scene is, and coming on as the lid opens.
 pub fn key_light(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3], open: f32) -> f32 {
-    let smooth = |x: f32, lo: f32, hi: f32| {
-        let t = ((x - lo) / (hi - lo)).clamp(0.0, 1.0);
-        t * t * (3.0 - 2.0 * t)
-    };
-    let level = if st.key_light_auto { scene_dark(st, bg_top, bg_bottom, smooth) } else { st.key_light.clamp(0.0, 1.0) };
+    let level = if st.key_light_auto { scene_dark(st, bg_top, bg_bottom) } else { st.key_light.clamp(0.0, 1.0) };
     level * smooth(open, 0.3, 0.95)
 }
 
+/// How much of the studio's light is left on a laptop whose keys light by themselves: the lights go
+/// down on an all but black backdrop, or its body stays a mid grey the keys can't glow against.
+/// (On a deep colour the keys light, but the laptop keeps its own light: dimmed there too, a
+/// silver one went dull. A desk has its own light.)
+pub fn room_light(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3]) -> f32 {
+    if !st.key_light_auto || st.env_background || st.stage != crate::stage::Stage::None { return 1.0; }
+    1.0 - ROOM_DIM * (1.0 - smooth(luminance(bg_top).max(luminance(bg_bottom)), 0.02, 0.10))
+}
+
+/// How far they go down in the darkest scene.
+const ROOM_DIM: f32 = 0.72;
+
+fn luminance(c: [f32; 3]) -> f32 { Vec3::from(srgb_to_linear(c)).dot(Vec3::new(0.2126, 0.7152, 0.0722)) }
+
 /// How dark the room the laptop is in is, 0 a bright one and 1 a dark one: the desk's own light
 /// where there is a desk, else the backdrop's.
-fn scene_dark(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3], smooth: impl Fn(f32, f32, f32) -> f32) -> f32 {
+fn scene_dark(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3]) -> f32 {
     use crate::stage::{Stage, StageMood};
     if st.stage != Stage::None {
         return match (st.stage_mood, st.stage) {
@@ -78,8 +93,7 @@ fn scene_dark(st: &crate::Style, bg_top: [f32; 3], bg_bottom: [f32; 3], smooth: 
             (StageMood::Auto, _) => 0.0,
         };
     }
-    let lum = |c: [f32; 3]| Vec3::from(srgb_to_linear(c)).dot(Vec3::new(0.2126, 0.7152, 0.0722));
-    1.0 - smooth((lum(bg_top) + lum(bg_bottom)) * 0.5, 0.05, 0.40)
+    1.0 - smooth((luminance(bg_top) + luminance(bg_bottom)) * 0.5, 0.05, 0.40)
 }
 
 /// A lid key's ease: how far of the way at `u` (0..1) of its time.
@@ -1111,6 +1125,15 @@ mod tests {
         assert!((key_light(&st, white, white, 1.0) - 0.6).abs() < 1e-6);
         st.key_light = 0.0;
         assert_eq!(key_light(&st, black, black, 1.0), 0.0);
+        // The room goes down with it, by itself and in a dark scene only.
+        let mut st = crate::Style::default();
+        assert!(room_light(&st, black, black) < 0.4);
+        assert_eq!(room_light(&st, white, white), 1.0);
+        assert_eq!(room_light(&st, [0.36, 0.42, 0.98], [0.09, 0.07, 0.25]), 1.0, "the default indigo isn't a dark room");
+        st.stage = crate::stage::Stage::Obsidian;
+        assert_eq!(room_light(&st, black, black), 1.0, "a desk has its own light");
+        (st.stage, st.key_light_auto) = (crate::stage::Stage::None, false);
+        assert_eq!(room_light(&st, black, black), 1.0, "a project from before is as it was");
         // The light is the keyboard's alone.
         let d = dims(1.54, DeviceSize::Laptop);
         let mesh = body(&d, DeviceColor::Silver, true);

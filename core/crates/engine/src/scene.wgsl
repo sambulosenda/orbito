@@ -54,7 +54,7 @@ struct Globals {
     bg_blend_color: vec4<f32>, // media blend tint (sRGB), strength (0..1)
     lid: vec4<f32>,         // a laptop's lid turning shut: cos, sin of the turn, pivot y, z (`LaptopBase::lid_uniform`)
     lid_slide: vec4<f32>,   // and how far it slides back as it does: y, z, how open it is, how brightly the keys are lit
-    env_bg: vec4<f32>,      // the studio as the background (1 = on), its tilt (rad), its contrast, unused
+    env_bg: vec4<f32>,      // the studio as the background (1 = on), its tilt (rad), its contrast, the studio's light left on (`laptop::room_light`)
     stage_model: mat4x4<f32>, // 3D desk stage world transform (stage-local y = 0 is the resting surface)
     stage: vec4<f32>,         // kind, wall_z, mood, unused
     desk_lamp: vec4<f32>,     // local diffuser position and lamp scale (0 when hidden)
@@ -1716,7 +1716,9 @@ fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
     let wrap = vec3<f32>(0.28, 0.16, 0.11);
     let axes = view_axes();
     let dark = hand_dark();
-    let exposure = mix(1.0, g.env.x, 0.5);
+    // (With the lights down round a laptop, the hand goes nearly as dark as it.)
+    let lights = max(g.env_bg.w, 0.05);
+    let exposure = mix(1.0, g.env.x / lights, 0.5) * mix(1.0, lights, 0.65);
     let rough = mix(0.54 + 0.07 * (1.0 - det.g) - 0.055 * taut, 0.30, nail);
     let f0 = mix(0.023, 0.042, nail);
     var lit = vec3<f32>(0.0);
@@ -1859,20 +1861,31 @@ fn fs_phone(in: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(shoulder(phone_color(in) * lit + lid_spill(in) * (0.35 + 0.65 * lit) + key_glow(in)), 1.0);
 }
 
-// The light under a laptop's keys: it shines white through their legends, and leaks out faintly
-// round their feet (`laptop::KEY_LEGEND`, `key_leak`).
+// The light under a laptop's keys (`laptop::KEY_LEGEND`, `key_leak`), as a real one looks in the
+// dark: white through the legends, as bright in a thin line under each key's foot, and spilling
+// faintly up its side and over the plate between them.
 fn key_glow(in: VOut) -> vec3<f32> {
-    let footprint = length(fwidth((g.inv_model * vec4<f32>(in.world, 1.0)).xyz)) * 620.0;
+    let local = (g.inv_model * vec4<f32>(in.world, 1.0)).xyz;
+    let footprint = length(fwidth(local)) * 620.0;
+    let leak = clamp(-1.0 - in.pbr.x, 0.0, 1.0);
+    let px = max(fwidth(in.pbr.x), 1e-4);
     let level = g.lid_slide.w;
     let past = in.material - 3.0;
     if (level <= 0.0 || g.laptop_hinge.z < 0.5 || g.clay.w > 0.5 || g.refl.z > 0.5 || past < -0.01 || past > 0.21) { return vec3<f32>(0.0); }
-    let white = vec3<f32>(0.94, 0.97, 1.0);
+    let white = vec3<f32>(0.90, 0.96, 1.0);
+    // Where on the deck, in millimetres: no two keys are lit quite alike.
+    let mm = g.phone.x / 151.0;
+    let at = vec2<f32>(local.x, dot(local.yz, vec2<f32>(-g.laptop.x, g.laptop.y))) / mm;
+    let uneven = 0.93 + 0.07 * sin(at.x * 0.19 + at.y * 0.31) * sin(at.y * 0.23 - at.x * 0.11);
     if (past > 0.19) {
         // Strokes finer than a pixel give up some of it, as their ink does (`phone_color`).
-        return white * level * mix(0.98, 0.85, smoothstep(2.0, 9.0, footprint));
+        return white * level * uneven * mix(0.98, 0.85, smoothstep(2.0, 9.0, footprint));
     }
-    let leak = clamp(-1.0 - in.pbr.x, 0.0, 1.0);
-    return white * level * 0.17 * leak * leak;
+    // The line, averaged over the pixel, and fading as the whole side comes down to a few
+    // pixels: finer than that it crawled as the laptop moved. The key's mounts break it up.
+    let foot = clamp((leak + 0.5 * px - 0.80) / px, 0.0, 1.0) * mix(1.0, 0.12, smoothstep(0.12, 0.5, px));
+    let mounts = 0.70 + 0.30 * sin(at.x * 1.1) * sin(at.y * 1.1 + 0.6);
+    return white * level * uneven * (0.75 * foot * mounts + 0.05 * leak * leak);
 }
 
 // A laptop's screen lighting its own base: the deck, the keys and the trackpad take the picture's
