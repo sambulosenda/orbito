@@ -366,6 +366,21 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         model.style.deviceSize = .duo
         let refused = try await callBridge("set_style", args: ["project": proj, "hand_hold": false])
         XCTAssertEqual(refused["ok"] as? Bool, false, "\(refused)")
+
+        // It is the device the call leaves that counts, whichever it was.
+        model.style.deviceSize = .laptopOled
+        model.style.handHold = true
+        let both = try await callBridge("set_style", args: ["project": proj, "device": "iphone-pro", "hand": "fair", "hand_hold": false])
+        XCTAssertEqual(both["ok"] as? Bool, true, "\(both)")
+        XCTAssertEqual(model.style.deviceSize, .pro)
+        XCTAssertFalse(model.style.handHold)
+        // And a refusal leaves nothing changed.
+        let before = model.style
+        for args: [String: Any] in [["device": "iphone-duo", "hand_hold": false], ["device": "watch", "hand": "dark"]] {
+            let no = try await callBridge("set_style", args: args.merging(["project": proj]) { $1 })
+            XCTAssertEqual(no["ok"] as? Bool, false, "\(no)")
+            XCTAssertEqual(model.style, before)
+        }
     }
 
     func testSetStyleCustomFinishNotchGradingChromeOuterVideoAndCustomSizeOverBridge() async throws {

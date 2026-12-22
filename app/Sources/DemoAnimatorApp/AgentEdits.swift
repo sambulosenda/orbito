@@ -566,7 +566,7 @@ extension AgentBridge {
         let model = try window(args, change: true)
         var parts: [String] = []
         var changes: [() -> Void] = []
-        var handChange: (() -> Void)?
+        var handChange: (() -> Void)?, handCheck: (() throws -> Void)?
         if let name = args["template"] as? String {
             guard let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
                 throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
@@ -734,9 +734,6 @@ extension AgentBridge {
                 } else {
                     throw Refusal("BAD_REQUEST", "hand is none, \(Hands.Skin.names)")
                 }
-                if skin != 0, !Hands.holds(model.style), !Hands.opensLid(model.style) {
-                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid and works its trackpad: not a watch, a desktop display, a flat frame or the screen alone.")
-                }
             }
             let left = args["hand_left"] as? Bool, second = (args["hand_trackpad"] ?? args["hand_second"]) as? Bool
             var taps: Hands.Taps?
@@ -745,8 +742,16 @@ extension AgentBridge {
                 taps = t
             }
             let hold = args["hand_hold"] as? Bool
-            if hold == false, !Hands.canOnlyPoint(model.style) {
-                throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
+            // Against the device this call leaves it with, once everything is changed: what a
+            // refusal undoes.
+            let gives = skin.map { $0 != 0 } ?? false
+            handCheck = {
+                if gives, !Hands.holds(model.style), !Hands.opensLid(model.style) {
+                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid and works its trackpad: not a watch, a desktop display, a flat frame or the screen alone.")
+                }
+                if hold == false, !Hands.canOnlyPoint(model.style) {
+                    throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
+                }
             }
             // The times the hand is in the picture for, recording seconds; none: throughout.
             var times: [HandClip]?
@@ -1266,6 +1271,7 @@ extension AgentBridge {
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {
             for change in changes { change() }
+            try handCheck?()
             // The preview takes a moment to rebuild for a new shape or template.
             try await Task.sleep(for: .milliseconds(300))
         }
