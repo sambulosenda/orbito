@@ -1827,7 +1827,7 @@ mod tests {
     fn a_moving_hand_goes_round_the_device_not_through_it() {
         let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands");
         let hand = HandModel::load(&dir.join("hand_r.glb")).unwrap();
-        for (file, phone) in [("grip.txt", Vec3::new(71.9, 150.0, 8.8)), ("grip_max.txt", Vec3::new(78.0, 163.4, 8.8))] {
+        for (file, phone) in [("grip.txt", Vec3::new(71.9, 150.0, 8.8)), ("grip_17.txt", Vec3::new(71.9, 150.0, 8.0)), ("grip_max.txt", Vec3::new(78.0, 163.4, 8.8)), ("grip_galaxy.txt", Vec3::new(78.1, 163.4, 7.9))] {
             let grip = Grip::parse(&std::fs::read_to_string(dir.join(file)).unwrap()).unwrap();
             let still = deepest(&hand, &grip, Held::REST, phone);
             let coming: Vec<f32> = (0..=20).map(|i| deepest(&hand, &grip, Held { away: i as f32 / 20.0 * 0.6, ..Held::REST }, phone)).collect();
@@ -1843,6 +1843,29 @@ mod tests {
                     let d = deepest(&hand, &grip, grip.held(&hand, &tracks, t, 0.0, 0.46, false), phone);
                     assert!(d < typing + 0.8, "{file}: {d:.2} mm in at {t:.2}, for a touch at {x}, {y}");
                 }
+            }
+        }
+    }
+
+    /// Each phone has a hold of its own, fitted to its width and thickness.
+    #[test]
+    fn every_phone_has_all_five_fingers_on_it() {
+        use crate::mesh::{DeviceSize as D, PhoneDims};
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands");
+        let hand = HandModel::load(&dir.join("hand_r.glb")).unwrap();
+        for (size, file, aspect) in [(D::Pro, "grip", 0.46), (D::Iphone17, "grip_17", 0.46), (D::Air, "grip_air", 0.4605), (D::Android, "grip_pixel", 0.448), (D::ProMax, "grip_max", 0.4603), (D::PixelXl, "grip_pixel_xl", 0.449), (D::Galaxy, "grip_galaxy", 0.4615)] {
+            let grip = Grip::parse(&std::fs::read_to_string(dir.join(format!("{file}.txt"))).unwrap()).unwrap();
+            assert!(grip.taps.is_some() && grip.between.is_some() && grip.free.is_some(), "{file} only holds");
+            let d = PhoneDims::for_device(aspect, 0.17, false, size);
+            let (mm, half) = (2.0 * d.half_h / grip.device_height / 1000.0, Vec3::new(d.half_w, d.half_h, d.half_depth));
+            let m = hand.posed_with(&grip, Held::REST, d.half_h, false);
+            for f in 1..=5 {
+                let on = |s: &SkinVertex| s.joints.iter().zip(s.weights).any(|(&i, w)| w > 0.5 && finger_joint(&hand.joints[i as usize].name).is_some_and(|(n, k)| n == f && k >= 2));
+                let off = m.vertices.iter().zip(&hand.vertices).filter(|(_, s)| on(s)).map(|(v, _)| {
+                    let q = (Vec3::from(v.pos) - Vec3::Y * d.centre_y).abs() - half;
+                    (q.max(Vec3::ZERO).length() + q.max_element().min(0.0)) / mm
+                }).fold(f32::MAX, f32::min);
+                assert!((-2.0..=-0.4).contains(&off), "finger {f} is {off:.1} mm off {size:?}");
             }
         }
     }

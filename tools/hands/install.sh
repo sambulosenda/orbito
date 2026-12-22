@@ -11,9 +11,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 to=$here/../../app/Resources/Hands
 mkdir -p "$to"
 rm -f "$to"/hand_*.png "$to"/hand_*.jpg
-for f in hand_r.glb pointer.txt; do
-    cp "$here/out/$f" "$to/$f"
-done
+cp "$here/out/hand_r.glb" "$to/hand_r.glb"
+cp "$here/settled/pointer.txt" "$to/pointer.txt"
 for t in light medium dark; do
     from=$here/out/hand_$t.png
     if [ "$1" = painted ]; then from=$here/out/hand_painted_$t.png; fi
@@ -22,8 +21,8 @@ for t in light medium dark; do
 done
 magick "$here/out/hand_detail.png" -alpha off -quality 92 -sampling-factor 4:4:4 "$to/hand_detail.jpg"
 magick "$here/out/hand_detail.png" -alpha extract -depth 8 -define png:color-type=0 "$to/hand_detail_a.png"
-# The grips the app reads hold and type (regrip.py's held.txt); a hold alone where none was joined.
-for g in "" _max; do
-    if [ -f "$here/out/held$g.txt" ]; then cp "$here/out/held$g.txt" "$to/grip$g.txt"; else cp "$here/out/grip$g.txt" "$to/grip$g.txt"; fi
-done
+# The scan's burr between two fingers comes off, then each phone gets its hold (from settled/, not
+# out/: copy regrip.py's held*.txt there to take up a new fit).
+"${PY:-/Applications/Blender.app/Contents/Resources/5.3/python/bin/python3.13}" "$here/web.py" "$to/hand_r.glb"
+"$here/relax.sh"
 du -sh "$to"

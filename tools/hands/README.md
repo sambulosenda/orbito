@@ -149,17 +149,19 @@ In the engine: `HAND=$PWD/tools/hands/out GRIP=held.txt cargo run -p engine --re
 In the app: `./install.sh` copies the hand to `app/Resources/Hands` (bundled by
 `scripts/bundle-app.sh`; `ORBITO_HANDS=<folder>` names another). A style's `hand` (0 none, 1 light,
 2 medium, 3 dark), `handLeft` and `handPointer` turn it on: the Device inspector's Hand section,
-`demo-animator-cli --hand light|medium|dark [--hand-left] [--no-second-hand]`. There `grip.txt` (from
-`held.txt`) holds the Pro-sized phones (71.9 x 150 mm) and `grip_max.txt` (from `held_max.txt`)
-the larger ones; the larger hold is fitted with:
+`demo-animator-cli --hand light|medium|dark [--hand-left] [--no-second-hand]`. Every phone
+has a hold of its own there (`grip.txt` the Pro's, `grip_<phone>.txt` the others'), made by
+`relax.sh` from two fitted ones in `settled/`: `held.txt` for the Pro-sized phones (71.9 x 150 mm)
+and `held_max.txt` for the larger. `relax.py` slides the index, middle and ring fingertips along
+the phone's edge and bends each differently, pressed on that phone's own width and thickness; the
+seven arrangements are the table in `relax.sh`. The larger hold is fitted with:
 
       <python> grip.py out/hand_r.glb out/grip_max.json 78.0 163.4 8.75 --grid 6 8 --from out/grip.json
 
-**Before running `install.sh`:** `grip.txt`, `grip_max.txt` and `pointer.txt` in
-`app/Resources/Hands` were changed after these scripts last wrote them (a finger under the
-phone's bottom edge, the index finger's pad flat on the glass). `install.sh` overwrites all
-three: keep copies, compare, and run the engine's
-`bundled_grips_support_the_bottom_and_touch_with_the_index_pad` test afterwards.
+`settled/` is what the app ships from: its two holds and `pointer.txt` were changed by eye after
+`out/` was last written (a finger under the phone's bottom edge, the index finger's pad flat on
+the glass). To take up a new fit, copy it there, run `install.sh`, then the engine's `hand::` tests.
+`install.sh` also runs `web.py`, which smooths a burr the scan has between the middle and ring finger.
 
 The files are 15 MB (9.8 MB under the DMG's LZMA: the pictures 6.6, the mesh 3.7 of its 9),
 which takes a 21 MB DMG past the site's 25 MiB limit for one file.

@@ -2457,8 +2457,8 @@ fn device_model(id: &str, band: WatchBand) -> Option<Arc<engine::model::DeviceMo
 static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
 
 /// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
-/// `hand_light.png`, `hand_medium.png`, `hand_dark.png`, `grip.txt`, `grip_max.txt` (the larger
-/// phones) and `pointer.txt`. Set once at launch; without it no style shows a hand.
+/// `hand_light.png`, `hand_medium.png`, `hand_dark.png`, `grip.txt`, one more
+/// `grip_<phone>.txt` for each other phone, and `pointer.txt`. Set once at launch; without it no style shows a hand.
 #[uniffi::export]
 pub fn set_hand_folder(path: String) {
     *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
@@ -2492,8 +2492,13 @@ fn hand_for(style: &Style) -> Option<HandConfig> {
         return None;
     }
     let grip = match style.device_size {
-        DeviceSize::Pro | DeviceSize::Iphone17 | DeviceSize::Air | DeviceSize::Android => "grip.txt",
-        DeviceSize::ProMax | DeviceSize::PixelXl | DeviceSize::Galaxy => "grip_max.txt",
+        DeviceSize::Pro => "grip.txt",
+        DeviceSize::Iphone17 => "grip_17.txt",
+        DeviceSize::Air => "grip_air.txt",
+        DeviceSize::Android => "grip_pixel.txt",
+        DeviceSize::ProMax => "grip_max.txt",
+        DeviceSize::PixelXl => "grip_pixel_xl.txt",
+        DeviceSize::Galaxy => "grip_galaxy.txt",
         _ => return None,
     };
     let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
@@ -2510,7 +2515,7 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
     if (skin.1, skin.2) != (assets.detail.1, assets.detail.2) {
         return Err(format!("{}: not the size of the hand's detail map", c.skin));
     }
-    // The larger phones' grip, or the usual one where the folder has none.
+    // The phone's own grip, or the usual one where the folder has none.
     let grip = hand_grip(&c.folder, c.grip).or_else(|e| if c.grip == "grip.txt" { Err(e) } else { hand_grip(&c.folder, "grip.txt") })?;
     let pointer = if c.pointer { assets.pointer.clone().map(|p| (p, !c.left)) } else { None };
     let device_height = grip.device_height;
