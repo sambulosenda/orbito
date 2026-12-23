@@ -228,6 +228,28 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(model.style.hand, Hands.Skin.dark.rawValue)
     }
 
+    func testASavedTemplatesHandGoesWithIt() async throws {
+        let model = try await project(8)
+        func use(_ name: String) throws { model.apply(try XCTUnwrap(Template.all.first { $0.name == name })) }
+        try use("In Hand")
+        let made = try await model.saveTemplate(named: "Held")
+        let saved = try XCTUnwrap(made)
+        // Neither while another is shown on the way past, nor once it is chosen.
+        XCTAssertEqual(model.styleBeforeTemplate.hand, 0)
+        try use("Showcase")
+        model.lastTemplate = nil
+        model.apply(saved)
+        XCTAssertNotEqual(model.style.hand, 0)
+        XCTAssertEqual(model.styleBeforeTemplate.hand, 0)
+        try use("Neon")
+        XCTAssertEqual(model.style.hand, 0)
+        // Undone, and chosen again after.
+        model.apply(saved)
+        model.apply(saved)
+        try use("Showcase")
+        XCTAssertEqual(model.style.hand, 0)
+    }
+
     func testAnAgentSavesAndUsesOne() async throws {
         let model = try await project(8)
         AgentBridge.shared.testModels = [model]

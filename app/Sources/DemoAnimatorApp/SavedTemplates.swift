@@ -289,7 +289,9 @@ extension AppModel {
         let made = template(named: name)
         let wide = aspect.isWide(custom: customSize), at = preview.time - preview.trimStart
         var picture: CGImage?
-        if let stills = try? await FrameStills(footage: footage, options: stillOptions()) {
+        var options = stillOptions()
+        options.watermark = false
+        if let stills = try? await FrameStills(footage: footage, options: options) {
             // At the video's start a device may still be arriving.
             let t = stills.timing.intro + min(max(at, min(1.5, made.length / 2)), made.length)
             picture = try? stills.images(at: [t], width: wide ? 352 : 112, height: 198).first
@@ -311,6 +313,8 @@ extension AppModel {
     func apply(_ saved: SavedTemplate) {
         checkpoint()
         endTemplatePreview()
+        let before = styleBeforeTemplate
+        defer { lastTemplate = (before, style) }
         (aspect, customSize) = (saved.aspect, saved.customSize ?? customSize)
         style = saved.style(on: style)
         motion = saved.motion

@@ -64,15 +64,21 @@ struct PresetTray: View {
                                         : "Rest the pointer on a card to preview it on your recording")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                if tab == "Templates", model.input != nil {
+                    Button("Save as Template…") { model.askToSaveTemplate() }
+                        .controlSize(.small)
+                        .help("Save this project's whole scene (device, light, background, camera, titles, cards) for any recording")
+                }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     if tab == "Templates" {
+                        // Your own first: past some forty others they would never be found.
+                        ForEach(model.savedTemplates) { SavedTemplateCard(saved: $0) }
+                        if !model.savedTemplates.isEmpty { YoursDivider(title: "Built In") }
                         ForEach(Template.all) { template in
                             TemplateCard(template: template, image: model.templateImages[template.id])
                         }
-                        if !model.savedTemplates.isEmpty { YoursDivider() }
-                        ForEach(model.savedTemplates) { SavedTemplateCard(saved: $0) }
                         SaveCard(title: "Save Template…", help: "Save this project's whole scene (device, light, background, camera, titles, cards) for any recording") {
                             model.askToSaveTemplate()
                         }
@@ -395,10 +401,12 @@ private struct LookCard: View {
 
 /// Separates the built-in cards from your own.
 private struct YoursDivider: View {
+    var title = "Yours"
+
     var body: some View {
         VStack(spacing: 6) {
             Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 99)
-            Text("Yours").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
     }
