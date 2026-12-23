@@ -83,6 +83,8 @@ final class AppModel {
     var lookImages: [String: CGImage] = [:]
     /// Stills for the template cards, by template name: its look and where it rests the device.
     var templateImages: [String: CGImage] = [:]
+    /// The style before the last template and as it left it (see `styleBeforeTemplate`).
+    @ObservationIgnored var lastTemplate: (before: Style, after: Style)?
     @ObservationIgnored var lookPoster: CGImage?
     /// The device under each studio light, for the Scene tab's tiles (see `refreshStudioImages`).
     var studioImages: [Studio: CGImage] = [:]
@@ -443,7 +445,7 @@ final class AppModel {
         if let template {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = template.name
-            var shown = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
+            var shown = template.style(from: styleBeforeTemplate, aspect: aspect, wideDevice: deviceIsWide)
             if template.choreography == .ecosystemDesk, hasMultipleDevices {
                 // Preview the same physical layout as Apply without retiming the project on hover.
                 var placement = primaryPlacement
@@ -470,7 +472,8 @@ final class AppModel {
             preview.setMotion(template.motion)
             preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
                                               wideDevice: deviceIsWide), cards: cards)
-            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion))
+            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion,
+                                                    computer: deviceIsWide))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
             livePreviewName = nil

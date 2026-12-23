@@ -12,6 +12,8 @@ final class AppWide {
 
     /// Looks and motions you saved, for every project.
     var presets = PresetLibrary.load()
+    /// Whole scenes you saved, for every project.
+    var templates = TemplateStore.load()
     /// Recordings and projects opened lately, newest first (File > Open Recent and the empty window).
     private(set) var recentFiles: [URL] = []
     /// Timeline items copied with ⌘C or ⌘X, for ⌘V.

@@ -71,6 +71,13 @@ struct PresetTray: View {
                         ForEach(Template.all) { template in
                             TemplateCard(template: template, image: model.templateImages[template.id])
                         }
+                        if !model.savedTemplates.isEmpty { YoursDivider() }
+                        ForEach(model.savedTemplates) { SavedTemplateCard(saved: $0) }
+                        SaveCard(title: "Save Template…", help: "Save this project's whole scene (device, light, background, camera, titles, cards) for any recording") {
+                            model.askToSaveTemplate()
+                        }
+                        .disabled(model.input == nil)
+                        .contextMenu { libraryMenu }
                     } else if tab == "Motion" {
                         ForEach(presets) { info in
                             MotionCard(info: info, selected: model.motion == info.preset, thumbs: model.thumbnails)
@@ -140,9 +147,9 @@ struct PresetTray: View {
     @ViewBuilder private var libraryMenu: some View {
         Button("Import Presets…") { model.importPresets() }
         Button("Export All Presets…") {
-            model.exportPresets(looks: model.presets.looks, motions: model.presets.motions, name: "Bezelcut Presets")
+            model.exportPresets(looks: model.presets.looks, motions: model.presets.motions, templates: model.savedTemplates, name: "Bezelcut Presets")
         }
-        .disabled(model.presets.looks.isEmpty && model.presets.motions.isEmpty)
+        .disabled(model.presets.looks.isEmpty && model.presets.motions.isEmpty && model.savedTemplates.isEmpty)
     }
 
     private var count: Int { tab == "Motion" ? presets.count : Look.all.count }
@@ -254,7 +261,7 @@ private struct TemplateCard: View {
 }
 
 /// Waits a moment before previewing, so a pointer passing over the tray doesn't flicker.
-private struct HoverPreview: ViewModifier {
+struct HoverPreview: ViewModifier {
     let start: () -> Void
     let stop: () -> Void
     @State private var pending: Task<Void, Never>?
@@ -279,7 +286,7 @@ private struct HoverPreview: ViewModifier {
 }
 
 /// The card frame shared by motion and look cards: one accent ring when chosen, a lift on hover.
-private struct PresetCard<Image: View>: View {
+struct PresetCard<Image: View>: View {
     let title: String
     let selected: Bool
     let image: Image

@@ -503,11 +503,11 @@ extension AppModel {
             base.deviceColor = style.deviceColor
             base.deviceModel = style.deviceModel
             var s = template.style(from: base, aspect: shape, wideDevice: deviceIsWide)
-            if let cam = template.choreography?.thumbnailCamera {
+            if let cam = template.choreography?.thumbnailCamera ?? template.still {
                 s.cameraYawDeg = cam.yaw
                 s.cameraPitchDeg = cam.pitch
                 s.cameraDistance = cam.distance
-                s.cameraPanY = 0.075
+                s.cameraPanY = template.still == nil ? 0.075 : 0
             }
             r.configure(poster: preview.poster, palette: colors.map { [$0.0, $0.1] } ?? preview.palette, style: s)
             stills[template.id] = r.image(.static, at: 1, cached: false)

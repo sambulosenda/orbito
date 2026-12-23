@@ -460,6 +460,17 @@ let guideSections: [(title: String, body: String)] = [
       Any desk stage also accepts `stage_mood` (`auto`, `daylight`, `golden-hour`, `night`) and
       individual prop toggles (`stage_peripherals`, `stage_lamp`, `stage_plant`, `stage_wall_art`).
 
+    - **Lit by hand** (lights with real shadows; more light and pattern in `set_style lights`):
+      Blinds, Palm Shade, Morning (with a headline), Poolside, Golden Hour, Neon, Clay (a white clay
+      device), Night Reel (9:16, with a headline). The pattern falls on the wall behind a phone; round
+      a laptop, on the desk only.
+    - **In Hand:** a hand holds the phone and plays its taps, or works a laptop's trackpad.
+    - **With shots of their own** (they replace the camera's moves): Keynote (one slow push out of the
+      dark), Orbit (an arc round the device), Close-Up (a long lens over the screen, then the
+      whole device), Quick Cuts (a cut about every second, for music).
+    - **The user's own:** set_style's result lists `user_templates`; use one by its name.
+      `save_template` keeps this project's whole scene as one, when they ask for it.
+
     A template's headline starts as stand-in words ("Your headline"): replace them
     (edit_title op set), or delete the title. Bezelcut asks the user before exporting stand-ins.
     The side-by-side templates (Headline, Feature, Spotlight) suit a phone; a wide recording (a

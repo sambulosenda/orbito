@@ -569,13 +569,18 @@ extension AgentBridge {
         var handChange: (() -> Void)?, handCheck: (() throws -> Void)?
         var keepBrand: (() -> Void)?
         if let name = args["template"] as? String {
-            guard let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
-                throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
-            }
             parts.append("Template")
-            // A template with cards shows them once they have a name: given here, it's theirs.
-            let name = args["card_name"] as? String
-            changes.append { model.apply(template, cardName: name) }
+            if let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) {
+                // A template with cards shows them once they have a name: given here, it's theirs.
+                let name = args["card_name"] as? String
+                changes.append { model.apply(template, cardName: name) }
+            } else if let saved = model.savedTemplates.last(where: { $0.name.lowercased() == name.lowercased() }) {
+                changes.append { model.apply(saved) }
+            } else {
+                let yours = model.savedTemplates.map(\.name)
+                throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))"
+                    + (yours.isEmpty ? "" : "; or one the user saved: \(yours.joined(separator: ", "))"))
+            }
         }
         if let name = args["look"] as? String {
             guard let look = Look.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
@@ -1293,18 +1298,32 @@ extension AgentBridge {
             parts.append("Pointer")
             changes.append { model.setPointerScale(Float(scale)) }
         }
-        guard !changes.isEmpty else {
+        // Saved as the step leaves it, once that is made; alone, there is no step.
+        let saveAs = (args["save_template"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let saveAs {
+            guard !saveAs.isEmpty else { throw Refusal("BAD_REQUEST", "save_template is the name to save the whole scene under.") }
+            guard !(Template.all.map(\.name) + model.savedTemplates.map(\.name)).contains(where: { $0.lowercased() == saveAs.lowercased() }) else {
+                throw Refusal("BAD_REQUEST", "There's a template called \(saveAs) already: give another name.")
+            }
+        }
+        guard !changes.isEmpty || saveAs != nil else {
             throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, lid_opens, key_light, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
-        _ = try await model.agentStep(name, agent: agent, group: group(args)) {
+        if !changes.isEmpty { _ = try await model.agentStep(name, agent: agent, group: group(args)) {
             for change in changes { change() }
             try handCheck?()
             // The preview takes a moment to rebuild for a new shape or template.
             try await Task.sleep(for: .milliseconds(300))
-        }
+        } }
         keepBrand?()
         var r = describe(model)
+        if let saveAs {
+            do { r["saved_template"] = try await model.saveTemplate(named: saveAs)?.name } catch {
+                r["template_not_saved"] = error.localizedDescription
+            }
+        }
+        if !model.savedTemplates.isEmpty { r["user_templates"] = model.savedTemplates.map(\.name) }
         r["motion"] = motionPresets.first { $0.preset == model.motion }?.name
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)

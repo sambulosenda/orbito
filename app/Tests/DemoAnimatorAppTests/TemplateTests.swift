@@ -1,0 +1,241 @@
+import AnimatorKit
+@testable import DemoAnimatorApp
+import XCTest
+
+/// Whole scenes saved as templates, and the templates with lights and a camera of their own.
+@MainActor
+final class TemplateTests: XCTestCase {
+    private var folder = URL(fileURLWithPath: "/")
+    private var mine: [SavedTemplate] = []
+
+    override func setUp() async throws {
+        folder = FileManager.default.temporaryDirectory.appendingPathComponent("templates-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        setenv("DEMO_ANIMATOR_PRESETS_FILE", folder.appendingPathComponent("Presets.json").path, 1)
+        mine = AppWide.shared.templates
+        AppWide.shared.templates = []
+    }
+
+    override func tearDown() async throws {
+        AppWide.shared.templates = mine
+        unsetenv("DEMO_ANIMATOR_PRESETS_FILE")
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    private func picture(_ name: String, _ width: Int, _ height: Int) throws -> URL {
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                          space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        let image = ThumbnailRenderer.placeholderScreen()
+        ctx.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        let url = folder.appendingPathComponent(name + ".png")
+        try XCTUnwrap(NSBitmapImageRep(cgImage: XCTUnwrap(ctx.makeImage())).representation(using: .png, properties: [:])).write(to: url)
+        return url
+    }
+
+    private func project(_ seconds: Double, _ width: Int = 390, _ height: Int = 844) async throws -> AppModel {
+        let model = AppModel()
+        let footage = Footage.single(try picture(UUID().uuidString, width, height), duration: seconds)
+        model.footage = footage
+        model.sourceDuration = seconds
+        model.preview.stillDuration = seconds
+        let loaded = await model.preview.load(footage)
+        XCTAssertTrue(loaded, model.preview.error ?? "")
+        model.resetHistory()
+        return model
+    }
+
+    func testTimesKeepTheirDistanceFromTheNearerEnd() {
+        XCTAssertEqual(SavedTemplate.fit(1, from: 10, to: 20), 1)
+        XCTAssertEqual(SavedTemplate.fit(9, from: 10, to: 20), 19)
+        XCTAssertEqual(SavedTemplate.fit(5, from: 10, to: 20), 10, accuracy: 1e-9)
+        for (old, new) in [(10.0, 3.0), (3, 30), (0.5, 8), (12, 12)] {
+            let times = stride(from: 0.0, through: 1, by: 0.05).map { SavedTemplate.fit($0 * old, from: old, to: new) }
+            XCTAssertEqual(times.first ?? -1, 0, accuracy: 1e-9)
+            XCTAssertEqual(times.last ?? -1, new, accuracy: 1e-9)
+            XCTAssertTrue(zip(times, times.dropFirst()).allSatisfy { $0 < $1 }, "\(old) to \(new)")
+        }
+    }
+
+    func testAWholeSceneGoesOnAnotherRecordingInOneStep() async throws {
+        let from = try await project(10)
+        from.style.lights = LightSetup.neon.lights
+        from.style.realShadows = true
+        from.style.stage = .none
+        from.motion = .riseUp
+        from.aspect = .portrait
+        let backdrop = try picture("backdrop", 64, 64), logo = try picture("logo", 32, 32)
+        (from.backgroundImage, from.backgroundMode) = (backdrop, .image)
+        var a = Title(), again = Title(), sticker = Title()
+        (a.text, a.start, a.duration, a.size) = ("Meet Acme", 0.5, 2, 0.11)
+        (again.text, again.start, again.duration) = ("Meet Acme", 8, 2)
+        (sticker.image, sticker.start, sticker.duration) = (logo, 1, 9)
+        from.titles = [a, again, sticker]
+        (from.cards.intro, from.cards.name, from.cards.tagline) = (true, "Acme", "Anvils")
+        var push = CameraShot(kind: .keyframes, start: 6, duration: 4)
+        push.hold = true
+        from.shots = [push]
+        from.setExit(.slide)
+
+        let saved = try await from.saveTemplate(named: "Launch Film")
+        let template = try XCTUnwrap(saved)
+        XCTAssertEqual(AppWide.shared.templates, [template])
+        XCTAssertTrue(FileManager.default.fileExists(atPath: TemplateStore.picture(of: template.id).path))
+        // It has copies: the originals can go.
+        try FileManager.default.removeItem(at: backdrop)
+        try FileManager.default.removeItem(at: logo)
+        func bare(_ t: SavedTemplate) -> SavedTemplate { var t = t; t.changeFiles { URL(fileURLWithPath: "/" + $0.lastPathComponent) }; return t }
+        XCTAssertEqual(TemplateStore.load().map(bare), [bare(template)])
+
+        let to = try await project(20)
+        var words = Title()
+        words.text = "Hello Bolt"
+        to.titles = [words]
+        to.cards.name = "Bolt"
+        to.resetHistory()
+        let before = to.snapshot
+        to.apply(template)
+        XCTAssertEqual(to.style.lights, from.style.lights)
+        XCTAssertTrue(to.style.realShadows)
+        XCTAssertEqual(to.motion, .riseUp)
+        XCTAssertEqual(to.aspect, .portrait)
+        XCTAssertEqual(to.backgroundMode, .image)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: to.backgroundImage?.path ?? ""))
+        XCTAssertEqual(to.titles.filter { !$0.isPicture }.map(\.text), ["Hello Bolt", "Hello Bolt"])
+        XCTAssertEqual(to.titles[0].size, 0.11)
+        XCTAssertEqual(to.titles[1].start, 18, accuracy: 0.01)
+        XCTAssertEqual(to.titles.filter(\.isPicture).count, 1)
+        XCTAssertEqual([to.cards.name, to.cards.tagline], ["Bolt", "Anvils"])
+        XCTAssertEqual(to.shots.count, 1)
+        XCTAssertEqual(to.shots[0].start + to.shots[0].duration, 20, accuracy: 0.01)
+        XCTAssertEqual(to.exitMove, .slide)
+        // Again: nothing is doubled.
+        to.apply(template)
+        XCTAssertEqual(to.titles.count, 3)
+        to.undo()
+        to.undo()
+        XCTAssertEqual(to.snapshot, before)
+
+        // A phone's scene on a computer's recording leaves the computer.
+        let mac = try await project(6, 1512, 982)
+        mac.style.deviceSize = .laptop
+        mac.apply(template)
+        XCTAssertEqual(mac.style.deviceSize, .laptop)
+        XCTAssertEqual(mac.style.lights, from.style.lights)
+    }
+
+    func testATemplateSentHasItsFilesInItAndReadsNoOthers() async throws {
+        let from = try await project(8)
+        (from.backgroundImage, from.backgroundMode) = (try picture("backdrop", 64, 64), .image)
+        let made = try await from.saveTemplate(named: "Mine")
+        let saved = try XCTUnwrap(made)
+        let sent = try JSONEncoder().encode(PackedTemplate(saved))
+        XCTAssertFalse(String(decoding: sent, as: UTF8.self).contains(NSUserName()), "a path of this Mac's went with it")
+        try TemplateStore.delete(saved.id)
+        let got = try JSONDecoder().decode(PackedTemplate.self, from: sent).unpack()
+        XCTAssertNotEqual(got.id, saved.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(got.backgroundImage).path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: TemplateStore.picture(of: got.id).path))
+
+        var sly = try JSONDecoder().decode(PackedTemplate.self, from: sent)
+        sly.template.backgroundImage = URL(fileURLWithPath: "/etc/hosts")
+        sly.template.style.deviceModel = "/etc/hosts"
+        let safe = try sly.unpack()
+        XCTAssertNil(safe.backgroundImage)
+        XCTAssertEqual(safe.style.deviceModel, "")
+    }
+
+    func testBuiltInTemplatesWithACameraFillTheVideo() {
+        XCTAssertGreaterThanOrEqual(Template.all.count, 29)
+        XCTAssertEqual(Set(Template.all.map(\.name)).count, Template.all.count)
+        for template in Template.all where template.moves != nil {
+            for length in [0.4, 2, 3.9, 6, 15, 60] {
+                for computer in [false, true] {
+                    let shots = template.shots(from: [], length: length, computer: computer)
+                    var end = 0.0
+                    for shot in shots {
+                        XCTAssertEqual(shot.start, end, accuracy: 1e-6, template.name)
+                        XCTAssertEqual(shot.keys.first?.at, 0)
+                        XCTAssertEqual(shot.keys.last?.at, 1)
+                        XCTAssertEqual(shot.keys.map(\.at), shot.keys.map(\.at).sorted())
+                        end += shot.duration
+                    }
+                    XCTAssertEqual(end, length, accuracy: 1e-6, template.name)
+                    XCTAssertEqual(Set(shots.flatMap(\.keys).map(\.id)).count, shots.flatMap(\.keys).count)
+                }
+            }
+        }
+    }
+
+    func testOneTemplatesLightsHandAndClayDontStayForTheNext() async throws {
+        let model = try await project(8)
+        func use(_ name: String) throws { model.apply(try XCTUnwrap(Template.all.first { $0.name == name })) }
+        try use("Neon")
+        XCTAssertEqual(model.style.lights.count, 2)
+        try use("Clay")
+        XCTAssertTrue(model.style.clay)
+        XCTAssertEqual(model.style.lights.count, 1)
+        try use("In Hand")
+        XCTAssertNotEqual(model.style.hand, 0)
+        XCTAssertFalse(model.style.clay)
+        try use("Showcase")
+        XCTAssertEqual(model.style.hand, 0)
+        XCTAssertTrue(model.style.lights.isEmpty)
+        XCTAssertFalse(model.style.realShadows)
+        // A hand of the user's own does.
+        model.style.hand = Hands.Skin.dark.rawValue
+        try use("In Hand")
+        try use("Showcase")
+        XCTAssertEqual(model.style.hand, Hands.Skin.dark.rawValue)
+    }
+
+    func testAnAgentSavesAndUsesOne() async throws {
+        let model = try await project(8)
+        AgentBridge.shared.testModels = [model]
+        defer { AgentBridge.shared.testModels = nil }
+        func call(_ args: [String: Any]) async throws -> [String: Any] {
+            let all = args.merging(["project": "live:\(model.agentID)"]) { a, _ in a }
+            let reply = await AgentBridge.shared.answer(try JSONSerialization.data(withJSONObject: ["op": "set_style", "args": all, "agent": "Claude"]))
+            return try XCTUnwrap(try JSONSerialization.jsonObject(with: reply) as? [String: Any])
+        }
+        let saved = try await call(["template": "Neon", "save_template": "House Style"])
+        XCTAssertEqual((saved["result"] as? [String: Any])?["saved_template"] as? String, "House Style", "\(saved)")
+        let taken = try await call(["save_template": "house style"])
+        XCTAssertEqual(taken["ok"] as? Bool, false)
+        _ = try await call(["template": "Showcase"])
+        XCTAssertTrue(model.style.lights.isEmpty)
+        let back = try await call(["template": "House Style"])
+        XCTAssertEqual(back["ok"] as? Bool, true, "\(back)")
+        XCTAssertEqual(model.style.lights.count, 2)
+        let none = try await call(["template": "Nothing"])
+        XCTAssertTrue("\(none)".contains("House Style"), "\(none)")
+    }
+
+    /// Writes stills of the templates to look at: TEMPLATE_STILLS=<folder>, with TEMPLATE_SCREEN and TEMPLATE_MAC the
+    /// screenshots to use, TEMPLATE_NAMES to do some of them.
+    func testStills() async throws {
+        let env = ProcessInfo.processInfo.environment
+        guard let out = env["TEMPLATE_STILLS"] else { throw XCTSkip("no TEMPLATE_STILLS") }
+        for (kind, file) in [("phone", env["TEMPLATE_SCREEN"]), ("mac", env["TEMPLATE_MAC"])] {
+            guard let file else { continue }
+            let footage = Footage.single(URL(fileURLWithPath: file), duration: 8)
+            for template in Template.all where env["TEMPLATE_NAMES"].map({ $0.contains(template.name) }) ?? (template.own != nil || template.moves != nil) {
+                let model = AppModel()
+                model.footage = footage
+                model.sourceDuration = 8
+                model.preview.stillDuration = 8
+                _ = await model.preview.load(footage)
+                if kind == "mac" { model.style.deviceSize = .laptopOled }
+                var words = Title()
+                words.text = "Plan your week"
+                if template.headline { model.titles = [words] }
+                model.apply(template, cardName: "Acme")
+                let stills = try await FrameStills(footage: footage, options: model.stillOptions())
+                let wide = model.aspect.isWide()
+                for (i, image) in try stills.images(at: [1.2, 3.4, 5, 7.6], width: wide ? 640 : 204, height: 360).enumerated() {
+                    try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]))
+                        .write(to: URL(fileURLWithPath: out).appendingPathComponent("\(kind)-\(template.name)-\(i).png"))
+                }
+            }
+        }
+    }
+}

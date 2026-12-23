@@ -262,14 +262,15 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "set_style",
-        "description": "The look of a project open in Bezelcut, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: Showcase, Straight, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
+        "description": "The look of a project open in Bezelcut, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: see `template`), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"template": ["type": "string"],
+"template": ["type": "string", "description": "Showcase, Straight, Headline, Feature, Spotlight, Midnight, Vertical, Launch, Stage; lit rooms: Blinds, Palm Shade, Morning (headline), Poolside, Golden Hour, Neon; Clay; In Hand (a hand plays the taps); with camera shots of their own: Keynote, Orbit, Close-Up, Quick Cuts; Night Reel (9:16, headline); desks: Epic Concrete, Warm Desk, Daylight Desk, Obsidian Desk, Golden Loft, Midnight Studio, Ecosystem Desk. Or one the user saved, by name (the result's user_templates)."],
+                "save_template": ["type": "string", "description": "Saves the whole scene as it is after this call (device, light, background, motion, camera, titles, cards, ending) under this name, for the user to use on any recording. Only when they ask for it."],
                 "look": ["type": "string"],
                 "motion": ["type": "string", "description": "A motion preset name from list_presets."],
                 "aspect": ["type": "string", "description": "16:9, 21:9, 4:3, 3:2, 9:16, 4:5, 3:4, 2:3, 1:1, appstore-886x1920, appstore-1080x1920, appstore-1920x886, appstore-iphone-1290x2796, appstore-ipad-2064x2752, appstore-mac-2880x1800, or custom (with width & height)."],
