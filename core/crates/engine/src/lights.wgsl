@@ -14,8 +14,8 @@ struct SceneLight {
 };
 
 struct SceneLights {
-    info: vec4<f32>,     // how many; 1 a floor, 0 a wall, -1 neither; the floor's y; the wall's z
-    more: vec4<f32>,     // how much of the shadows shows, the backdrop's lift, the room's own light left on
+    info: vec4<f32>,     // how many; 2 a floor that curves up into a wall, 1 a floor, 0 a wall, -1 neither; the floor's y; the wall's z
+    more: vec4<f32>,     // how much of the shadows shows, the backdrop's lift, the room's own light left on, the curve's radius
     lights: array<SceneLight, 6>,
 };
 
@@ -314,6 +314,28 @@ struct Caught {
     there: f32,
 };
 
+// Where a ray meets a studio's sweep: a floor that curves up into the wall behind it. The way
+// the surface faces there, and how far off it is (0 for nowhere).
+fn ls_cove(eye: vec3<f32>, way: vec3<f32>) -> vec4<f32> {
+    let r = ls.more.w;
+    let mid = vec2<f32>(ls.info.z + r, ls.info.w + r);  // the curve's axis: y, z
+    if (way.y < -1e-4) {
+        let t = (ls.info.z - eye.y) / way.y;
+        if (t > 0.0 && eye.z + way.z * t >= mid.y) { return vec4<f32>(0.0, 1.0, 0.0, t); }
+    }
+    if (way.z > -1e-4) { return vec4<f32>(0.0); }
+    let t = (ls.info.w - eye.z) / way.z;
+    if (t <= 0.0) { return vec4<f32>(0.0); }
+    if (eye.y + way.y * t >= mid.x) { return vec4<f32>(0.0, 0.0, 1.0, t); }
+    let o = eye.yz - mid;
+    let a = dot(way.yz, way.yz);
+    let b = dot(o, way.yz);
+    let c = dot(o, o) - r * r;
+    let s = (-b + sqrt(max(b * b - a * c, 0.0))) / a;
+    let q = -(o + way.yz * s) / r;
+    return vec4<f32>(0.0, q.x, q.y, s);
+}
+
 fn ls_caught(frag: vec2<f32>) -> Caught {
     var o = Caught(vec3<f32>(0.0), 1.0, 1.0);
     if (ls.info.y < -0.5 || ls.more.x <= 0.0) { return o; }
@@ -321,7 +343,13 @@ fn ls_caught(frag: vec2<f32>) -> Caught {
     var p: vec3<f32>;
     var n: vec3<f32>;
     var fade = 1.0;
-    if (ls.info.y > 0.5) {
+    if (ls.info.y > 1.5) {
+        let hit = ls_cove(ray[0], ray[1]);
+        if (hit.w <= 0.0) { return o; }
+        p = ray[0] + ray[1] * hit.w;
+        n = hit.xyz;
+        fade = 1.0 - smoothstep(22.0, 40.0, hit.w);
+    } else if (ls.info.y > 0.5) {
         if (ray[1].y > -1e-3) { return o; }
         let t = (ls.info.z - ray[0].y) / ray[1].y;
         if (t <= 0.0) { return o; }

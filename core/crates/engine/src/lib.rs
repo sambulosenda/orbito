@@ -500,6 +500,10 @@ const MAX_CENSORS: usize = 32;
 const FLOOR_GAP: f32 = 0.05;
 /// How much longer a laptop's lens is than a phone's (see `globals_at`).
 const LAPTOP_LENS: f32 = 1.7;
+/// How far behind a device standing on a floor the studio's wall is, for lights set up by hand.
+const SWEEP_WALL: f32 = 2.6;
+/// How much further off lamps stand from a laptop than from a phone (`lights::Surroundings::spread`).
+const LAPTOP_LAMPS: f32 = 1.7;
 
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
@@ -3505,10 +3509,18 @@ impl Engine {
         } else {
             (g.shadow_geo[0] > 0.5).then_some(g.shadow_geo[1])
         };
-        let wall = (floor.is_none() && !self.stage_active() && !st.env_background).then_some(g.phone[3]);
+        let wall = if self.stage_active() || st.env_background {
+            None
+        } else if floor.is_some() {
+            // Behind the device whichever way it is turned.
+            Some(model.w_axis.z - SWEEP_WALL * model.y_axis.truncate().length())
+        } else {
+            Some(g.phone[3])
+        };
         let opacity = transition::pose_at(&self.transitions, t);
         lit.write(&self.queue, &st.lights, &lights::Surroundings {
             aim: model.w_axis.truncate(),
+            spread: if self.dims.base.is_some() { LAPTOP_LAMPS } else { 1.0 },
             key: st.real_shadows.then(|| {
                 (Vec3::new(g.light_dir[0], g.light_dir[1], g.light_dir[2]), st.shadow_opacity.clamp(0.0, 1.0) * opacity.shadow * opacity.opacity, st.shadow_softness)
             }),

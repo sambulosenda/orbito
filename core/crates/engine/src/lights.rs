@@ -14,6 +14,8 @@ pub const MAX_LIGHTS: usize = 5;
 /// And the scene's own key light, which comes first.
 const LAYERS: usize = MAX_LIGHTS + 1;
 const MAP: u32 = 2048;
+/// The radius of the curve from a studio's floor up into its wall, in half device heights.
+const COVE: f32 = 1.3;
 
 /// What a light shines through.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -112,10 +114,11 @@ struct GpuLight {
 #[repr(C)]
 #[derive(Clone, Copy, Pod, Zeroable)]
 struct GpuSet {
-    /// how many; 1 on a floor, 0 a wall, -1 neither; the floor's y; the wall's z
+    /// how many; 2 a floor that curves up into a wall, 1 a floor, 0 a wall, -1 neither; the
+    /// floor's y; the wall's z
     info: [f32; 4],
     /// how much of the shadows shows by where the camera is; the backdrop's lift; the
-    /// room's own light left on; unused
+    /// room's own light left on; the radius of the curve between floor and wall
     more: [f32; 4],
     lights: [GpuLight; LAYERS],
 }
@@ -123,9 +126,13 @@ struct GpuSet {
 /// Where the shadows fall, and the key light's own.
 pub(crate) struct Surroundings {
     pub aim: Vec3,
+    /// How much further off (and larger) lamps stand than their numbers say, for a device much
+    /// wider than it is tall: a beam that covers a phone and its wall leaves a laptop's bare.
+    pub spread: f32,
     /// The way to the key light, its shadow's strength and its softness (0..1), when it is real.
     pub key: Option<(Vec3, f32, f32)>,
     pub floor: Option<f32>,
+    /// With a floor too, the floor curves up into it.
     pub wall: Option<f32>,
     pub seen: f32,
     /// The scene's own light left on (`Style::room_light`).
@@ -153,7 +160,7 @@ fn aimed(pos: Vec3, aim: Vec3, half: f32, near: f32, far: f32) -> (Mat4, Vec3, V
 
 fn gpu_light(l: &SceneLight, s: &Surroundings) -> GpuLight {
     let d = SceneLight::default();
-    let distance = finite(l.distance, 1.2, 14.0, d.distance);
+    let distance = finite(l.distance, 1.2, 14.0, d.distance) * s.spread;
     let aim = s.aim + Vec3::new(finite(l.aim[0], -4.0, 4.0, 0.0), finite(l.aim[1], -4.0, 4.0, 0.0), 0.0);
     let pos = aim + l.toward() * distance;
     let outer = (finite(l.spread_deg, 8.0, 130.0, d.spread_deg) * 0.5).to_radians();
@@ -165,7 +172,7 @@ fn gpu_light(l: &SceneLight, s: &Surroundings) -> GpuLight {
     let c = l.color.map(|v| linear(finite(v, 0.0, 1.0, 1.0)) * k);
     GpuLight {
         vp: vp.to_cols_array_2d(),
-        pos: pos.extend(finite(l.size, 0.0, 3.0, d.size)).into(),
+        pos: pos.extend(finite(l.size, 0.0, 3.0, d.size) * s.spread).into(),
         dir: dir.extend(distance).into(),
         right: right.extend(0.0).into(),
         up: up.extend(0.0).into(),
@@ -213,6 +220,8 @@ fn gpu_set(lights: &[SceneLight; MAX_LIGHTS], s: &Surroundings) -> GpuSet {
         n += 1;
     }
     let (kind, floor, wall) = match (s.floor, s.wall) {
+        // (The key light's own shadow, with no other light, is the floor's as it always was.)
+        (Some(y), Some(z)) if n > s.key.is_some() as usize => (2.0, y, z),
         (Some(y), _) => (1.0, y, 0.0),
         (None, Some(z)) => (0.0, 0.0, z),
         _ => (-1.0, 0.0, 0.0),
@@ -220,7 +229,7 @@ fn gpu_set(lights: &[SceneLight; MAX_LIGHTS], s: &Surroundings) -> GpuSet {
     set.info = [n as f32, kind, floor, wall];
     // (With only the key light's shadow made real, the scene's light is as it was.)
     let room = if n > s.key.is_some() as usize { finite(s.room, 0.0, 1.0, 1.0) } else { 1.0 };
-    set.more = [s.seen, 0.02, room, 0.0];
+    set.more = [s.seen, 0.02, room, COVE];
     set
 }
 
@@ -472,7 +481,7 @@ mod tests {
     use super::*;
 
     fn around() -> Surroundings {
-        Surroundings { aim: Vec3::ZERO, key: None, floor: None, wall: Some(-0.8), seen: 1.0, room: 0.5, time: 0.0 }
+        Surroundings { aim: Vec3::ZERO, spread: 1.0, key: None, floor: None, wall: Some(-0.8), seen: 1.0, room: 0.5, time: 0.0 }
     }
 
     #[test]
