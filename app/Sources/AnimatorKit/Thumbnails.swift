@@ -41,6 +41,8 @@ public final class ThumbnailRenderer {
         }
         Bezels.prepare(deviceModel: style.deviceModel)
         settings.style = style
+        // A picture of the look or the motion: a laptop opening from shut would still be shut in it.
+        settings.style.lidIntro = false
         renderer = try? FrameRenderer(settings: settings)
         cache.removeAll()
         generation += 1

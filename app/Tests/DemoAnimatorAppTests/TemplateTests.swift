@@ -228,6 +228,20 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(model.style.hand, Hands.Skin.dark.rawValue)
     }
 
+    @MainActor
+    func testACardsPictureShowsALaptopOpen() throws {
+        var style = defaultStyle
+        style.deviceSize = .laptopOled
+        style.hand = Hands.Skin.medium.rawValue
+        func picture(_ opens: Bool) throws -> Data {
+            style.lidIntro = opens
+            let r = ThumbnailRenderer(width: 120, height: 80)
+            r.configure(poster: nil, palette: [], style: style)
+            return try XCTUnwrap(r.image(.tiltSlide, at: 0.62)?.dataProvider?.data as Data?)
+        }
+        XCTAssertEqual(try picture(true), try picture(false))
+    }
+
     func testASavedTemplatesHandGoesWithIt() async throws {
         let model = try await project(8)
         func use(_ name: String) throws { model.apply(try XCTUnwrap(Template.all.first { $0.name == name })) }
