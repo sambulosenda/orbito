@@ -264,6 +264,37 @@ fn main() {
             "rim" => Studio::Rim, "bright" => Studio::Bright, "halo" => Studio::Halo, _ => panic!("unknown STUDIO"),
         };
     }
+    // REAL_SHADOWS=1: shadows cast by the devices themselves.
+    if std::env::var("REAL_SHADOWS").is_ok() { cfg.style.real_shadows = true; }
+    if let Some(v) = knob("ROOM") { cfg.style.room_light = v; }
+    // LIGHTS="yaw=-40 pitch=40 color=1,0.7,0.4 pattern=blinds;yaw=…": lights set up by hand, up to five.
+    if let Ok(list) = std::env::var("LIGHTS") {
+        use engine::LightPattern::*;
+        for (l, text) in cfg.style.lights.iter_mut().zip(list.split(';')) {
+            l.on = true;
+            for (key, value) in text.split_whitespace().filter_map(|kv| kv.split_once('=')) {
+                let n: Vec<f32> = value.split(',').filter_map(|v| v.parse().ok()).collect();
+                match key {
+                    "yaw" => l.yaw_deg = n[0],
+                    "pitch" => l.pitch_deg = n[0],
+                    "distance" => l.distance = n[0],
+                    "size" => l.size = n[0],
+                    "spread" => l.spread_deg = n[0],
+                    "edge" => l.edge = n[0],
+                    "intensity" => l.intensity = n[0],
+                    "shadow" => l.shadow = n[0],
+                    "color" => l.color = [n[0], n[1], n[2]],
+                    "aim" => l.aim = [n[0], n[1]],
+                    "pattern" => l.pattern = match value { "blinds" => Blinds, "window" => Window, "palm" => Palm, "branches" => Branches, "water" => Water, _ => None },
+                    "scale" => l.pattern_size = n[0],
+                    "turn" => l.pattern_angle_deg = n[0],
+                    "soft" => l.pattern_soft = n[0],
+                    "speed" => l.pattern_speed = n[0],
+                    _ => panic!("unknown light setting {key}"),
+                }
+            }
+        }
+    }
     let mut engine = Engine::new(cfg).expect("engine");
     // TAP=t,x,y[;t,x,y…]: touches of 0.12 s at those times and places (across, down the screen).
     if let Ok(list) = std::env::var("TAP") {

@@ -254,7 +254,8 @@ extension Style: Codable {
              bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, bgEven, vignette, vignetteSoftness, hand, handLeft, handPointer, handThumb, handHold, handBoth, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood,
-             screenSharpen, customFinish, customFinishColor, hideNotch, gradeExposure, gradeContrast, gradeSaturation
+             screenSharpen, customFinish, customFinishColor, hideNotch, gradeExposure, gradeContrast, gradeSaturation,
+             lights, roomLight, realShadows
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -381,6 +382,9 @@ extension Style: Codable {
         s.gradeExposure = try bounded(.gradeExposure, -2...2, 0)
         s.gradeContrast = try bounded(.gradeContrast, 0.5...1.5, 1)
         s.gradeSaturation = try bounded(.gradeSaturation, 0...2, 1)
+        s.lights = Array((try c.decodeIfPresent([SceneLight].self, forKey: .lights) ?? []).prefix(SceneLight.most))
+        s.roomLight = try bounded(.roomLight, 0...1, 1)
+        s.realShadows = try b(.realShadows) ?? false
         s.screenCorner = try bounded(.screenCorner, 0...0.5, s.screenCorner)
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
@@ -521,6 +525,9 @@ extension Style: Codable {
         if abs(gradeExposure) > 0.001 { try c.encode(gradeExposure, forKey: .gradeExposure) }
         if abs(gradeContrast - 1) > 0.001 { try c.encode(gradeContrast, forKey: .gradeContrast) }
         if abs(gradeSaturation - 1) > 0.001 { try c.encode(gradeSaturation, forKey: .gradeSaturation) }
+        if !lights.isEmpty { try c.encode(lights, forKey: .lights) }
+        if roomLight != 1 { try c.encode(roomLight, forKey: .roomLight) }
+        if realShadows { try c.encode(realShadows, forKey: .realShadows) }
     }
 }
 

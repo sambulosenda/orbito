@@ -187,6 +187,8 @@ extension AppModel {
             (a.shadowSoftness != b.shadowSoftness || a.shadowOpacity != b.shadowOpacity || a.lightAngleDeg != b.lightAngleDeg
                 || a.shadowBelow != b.shadowBelow || a.shadowDistance != b.shadowDistance || a.shadowTinted != b.shadowTinted
                 || a.shadowTint != b.shadowTint, "Shadow"),
+            (a.lights != b.lights || a.roomLight != b.roomLight, "Lights"),
+            (a.realShadows != b.realShadows, "Real Shadows"),
             (a.glow != b.glow || a.glowColor != b.glowColor, "Glow"),
             (a.cameraYawDeg != b.cameraYawDeg || a.cameraPitchDeg != b.cameraPitchDeg || a.cameraPanX != b.cameraPanX
                 || a.cameraPanY != b.cameraPanY || a.cameraDistance != b.cameraDistance || a.cameraLens != b.cameraLens, "Camera"),

@@ -124,6 +124,9 @@ extension Style {
         gradeSaturation = o.gradeSaturation
         glow = o.glow
         glowColor = o.glowColor
+        lights = o.lights
+        roomLight = o.roomLight
+        realShadows = o.realShadows
     }
 }
 

@@ -1060,6 +1060,13 @@ extension AgentBridge {
                 if let gradeSat { model.style.gradeSaturation = gradeSat }
             }
         }
+        // Lights set up round the device, how much of the studio stays on with them, real shadows.
+        if ["light_setup", "lights", "room_light", "real_shadows"].contains(where: { args[$0] != nil }) {
+            var look = LightLook(model.style)
+            do { try look.apply(args) } catch let wrong as LightLook.Wrong { throw Refusal("BAD_LIGHT", wrong.message) }
+            parts.append("Lights")
+            changes.append { look.put(on: &model.style) }
+        }
         // On-screen UI chrome (iOS status bar, macOS browser frame, menu bar, dock, desktop padding).
         let chromeKeys = ["status_bar", "status_bar_time", "browser_frame", "browser_url", "menu_bar", "dock",
                           "screen_padding", "screen_backdrop", "screen_backdrop_color1", "screen_backdrop_color2",
@@ -1366,6 +1373,8 @@ extension AgentBridge {
         if abs(st.gradeExposure) > 0.001 || abs(st.gradeContrast - 1) > 0.001 || abs(st.gradeSaturation - 1) > 0.001 {
             r["color_grade"] = ["exposure": r3(st.gradeExposure), "contrast": r3(st.gradeContrast), "saturation": r3(st.gradeSaturation)]
         }
+        if !st.lights.isEmpty { r["lights"] = st.lights.map(\.described); r["room_light"] = r3(st.roomLight) }
+        if st.realShadows { r["real_shadows"] = true }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),
                                     "tilt": Double(st.envPitchDeg), "as_background": st.envBackground]
         if let picture = model.environmentImage { light["picture"] = picture.path } else {

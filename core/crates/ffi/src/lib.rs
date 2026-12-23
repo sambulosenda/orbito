@@ -236,6 +236,102 @@ pub struct Style {
     pub grade_contrast: f32,
     #[uniffi(default = 1.0)]
     pub grade_saturation: f32,
+    /// Lights set up round the device by hand (the first five count), none by default; how much
+    /// of the scene's own light stays on with them (0..1); and the scene's own shadow cast by
+    /// the devices and hands themselves.
+    #[uniffi(default = [])]
+    pub lights: Vec<SceneLight>,
+    #[uniffi(default = 1.0)]
+    pub room_light: f32,
+    #[uniffi(default = false)]
+    pub real_shadows: bool,
+}
+
+/// What a light shines through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum LightPattern {
+    None,
+    Blinds,
+    Window,
+    Palm,
+    Branches,
+    Water,
+}
+
+/// One light, aimed at the main device (see the engine's `SceneLight`). Angles in degrees,
+/// lengths in half device heights.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct SceneLight {
+    #[uniffi(default = true)]
+    pub on: bool,
+    /// Round the device: 0 in front, 90 its right; and over it: 90 straight above.
+    #[uniffi(default = -40.0)]
+    pub yaw_deg: f32,
+    #[uniffi(default = 40.0)]
+    pub pitch_deg: f32,
+    #[uniffi(default = 5.0)]
+    pub distance: f32,
+    /// The lamp's radius: what makes its shadows soft.
+    #[uniffi(default = 0.35)]
+    pub size: f32,
+    /// The beam's angle, and how soft its edge is.
+    #[uniffi(default = 60.0)]
+    pub spread_deg: f32,
+    #[uniffi(default = 0.5)]
+    pub edge: f32,
+    pub color: Rgb,
+    #[uniffi(default = 1.0)]
+    pub intensity: f32,
+    #[uniffi(default = 0.85)]
+    pub shadow: f32,
+    /// Where it is aimed, off the device's middle (up is positive).
+    #[uniffi(default = 0.0)]
+    pub aim_x: f32,
+    #[uniffi(default = 0.0)]
+    pub aim_y: f32,
+    pub pattern: LightPattern,
+    #[uniffi(default = 1.0)]
+    pub pattern_size: f32,
+    #[uniffi(default = 0.0)]
+    pub pattern_angle_deg: f32,
+    /// How blurred the pattern is, and how fast it stirs (0 still).
+    #[uniffi(default = 0.3)]
+    pub pattern_soft: f32,
+    #[uniffi(default = 0.0)]
+    pub pattern_speed: f32,
+}
+
+fn map_lights(from: &[SceneLight]) -> [engine::SceneLight; engine::MAX_LIGHTS] {
+    let mut all = [engine::SceneLight::default(); engine::MAX_LIGHTS];
+    for (to, l) in all.iter_mut().zip(from) {
+        // (Numbers out of bounds are the engine's to hold.)
+        *to = engine::SceneLight {
+            on: l.on,
+            yaw_deg: if l.yaw_deg.is_finite() { l.yaw_deg } else { 0.0 },
+            pitch_deg: if l.pitch_deg.is_finite() { l.pitch_deg } else { 0.0 },
+            distance: l.distance,
+            size: l.size,
+            spread_deg: l.spread_deg,
+            edge: l.edge,
+            color: [l.color.r, l.color.g, l.color.b],
+            intensity: l.intensity,
+            shadow: l.shadow,
+            aim: [l.aim_x, l.aim_y],
+            pattern: match l.pattern {
+                LightPattern::None => engine::LightPattern::None,
+                LightPattern::Blinds => engine::LightPattern::Blinds,
+                LightPattern::Window => engine::LightPattern::Window,
+                LightPattern::Palm => engine::LightPattern::Palm,
+                LightPattern::Branches => engine::LightPattern::Branches,
+                LightPattern::Water => engine::LightPattern::Water,
+            },
+            pattern_size: l.pattern_size,
+            pattern_angle_deg: l.pattern_angle_deg,
+            pattern_soft: l.pattern_soft,
+            pattern_speed: l.pattern_speed,
+        };
+    }
+    all
 }
 
 /// Time-of-day lighting mood override for 3D desk stages.
@@ -1182,6 +1278,9 @@ impl From<Style> for engine::Style {
             grade_exposure: if s.grade_exposure.is_finite() { s.grade_exposure.clamp(-2.0, 2.0) } else { 0.0 },
             grade_contrast: if s.grade_contrast.is_finite() { s.grade_contrast.clamp(0.5, 1.5) } else { 1.0 },
             grade_saturation: if s.grade_saturation.is_finite() { s.grade_saturation.clamp(0.0, 2.0) } else { 1.0 },
+            lights: map_lights(&s.lights),
+            room_light: if s.room_light.is_finite() { s.room_light.clamp(0.0, 1.0) } else { 1.0 },
+            real_shadows: s.real_shadows,
         }
     }
 }
@@ -1538,6 +1637,9 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 grade_exposure: d.grade_exposure,
                 grade_contrast: d.grade_contrast,
                 grade_saturation: d.grade_saturation,
+                lights: Vec::new(),
+                room_light: d.room_light,
+                real_shadows: d.real_shadows,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },

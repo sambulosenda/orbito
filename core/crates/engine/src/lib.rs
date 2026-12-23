@@ -13,6 +13,7 @@ mod hardware;
 mod keyfont;
 pub mod laptop;
 pub mod laptop_model;
+pub mod lights;
 mod lid_hand;
 mod pad_hand;
 pub mod measured;
@@ -46,6 +47,7 @@ pub use palette::Rgb;
 pub use plate::{PlateFrame, PlateScreen};
 pub use camera::{CameraKey, CameraMove, Ease, MoveKind};
 pub use duo::{DuoPose, FoldMarker};
+pub use lights::{LightPattern, SceneLight, MAX_LIGHTS};
 pub use overlay::{Anim, Depth, OverlayLayer, Piece};
 pub use stage::{Stage, StageMood};
 pub use touch::{TouchPoint, TouchTrack};
@@ -327,6 +329,9 @@ pub struct Engine {
     phone_pipe: wgpu::RenderPipeline,
     screen_pipe: wgpu::RenderPipeline,
     hand_layout: wgpu::BindGroupLayout,
+    shadow_map_layout: wgpu::BindGroupLayout,
+    /// Lights set up by hand and real shadows, made when a scene first has them.
+    lights: std::sync::OnceLock<lights::Lights>,
     hand_sampler: wgpu::Sampler,
     hand_pipe: wgpu::RenderPipeline,
     /// The hand holding the main device, if one is.
@@ -518,7 +523,7 @@ impl Engine {
         let scene_format = LINEAR;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("scene.wgsl"), include_str!("lights.wgsl")).into()),
         });
 
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1304,6 +1309,8 @@ impl Engine {
             phone_pipe,
             screen_pipe,
             hand_layout,
+            shadow_map_layout,
+            lights: std::sync::OnceLock::new(),
             hand_sampler,
             hand_pipe,
             hand: None,
@@ -2882,6 +2889,8 @@ impl Engine {
                 hand_shadow.1[i] = widths;
             }
         }
+        // The soft shadow is the scene's own light's: with that turned down there is less of it.
+        let own_light = if lights::any(&st.lights) { st.room_light.clamp(0.0, 1.0) } else { 1.0 };
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -2898,7 +2907,7 @@ impl Engine {
             },
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, shadow_z],
             shadow: [
-                self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow * self.shadow_seen(cam, target, shadow_floor_y),
+                self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow * self.shadow_seen(cam, target, shadow_floor_y) * own_light,
                 ((self.cfg.input_quarter_turns + rot_turns) % 4) as f32,
                 t as f32,
                 aspect,
@@ -3331,6 +3340,7 @@ impl Engine {
             let (primary, group, vp, cam, target) = self.scene_state_at(ti);
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&primary));
             self.sync_hand(ti);
+            self.write_lights(&primary, cam, target, ti);
             if self.is_duo() {
                 let (st, screens, shade) = self.duo_screens(ti);
                 self.sync_duo_meshes(&st);
@@ -3393,6 +3403,50 @@ impl Engine {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("post") });
         self.encode_post(&mut enc, t, &mb.accum, &mb.front_accum, output);
         self.queue.submit([enc.finish()])
+    }
+
+    /// The lights' pipelines, when the scene has any (`lights`).
+    fn lit(&self) -> Option<&lights::Lights> {
+        lights::wanted(&self.cfg.style.lights, self.cfg.style.real_shadows).then(|| {
+            self.lights.get_or_init(|| {
+                lights::Lights::new(&self.device, lights::Layouts {
+                    shader: &self.shader,
+                    globals: &self.globals_layout,
+                    video: &self.video_layout,
+                    hand: &self.hand_layout,
+                    shadow_map: &self.shadow_map_layout,
+                    msaa: self.cfg.msaa,
+                })
+            })
+        })
+    }
+
+    fn write_lights(&self, g: &Globals, cam: Vec3, target: Vec3, t: f64) {
+        let Some(lit) = self.lit() else { return };
+        let st = &self.cfg.style;
+        let model = Mat4::from_cols_array_2d(&g.model);
+        // The desk is there to catch the light itself; so is nothing, before a studio's picture.
+        let floor = if self.stage_active() {
+            None
+        } else if let Some(b) = self.dims.base {
+            let p = b.front_bottom();
+            Some(model.transform_point3(Vec3::new(0.0, p.x - 0.002, p.y)).y)
+        } else {
+            (g.shadow_geo[0] > 0.5).then_some(g.shadow_geo[1])
+        };
+        let wall = (floor.is_none() && !self.stage_active() && !st.env_background).then_some(g.phone[3]);
+        let opacity = transition::pose_at(&self.transitions, t);
+        lit.write(&self.queue, &st.lights, &lights::Surroundings {
+            aim: model.w_axis.truncate(),
+            key: st.real_shadows.then(|| {
+                (Vec3::new(g.light_dir[0], g.light_dir[1], g.light_dir[2]), st.shadow_opacity.clamp(0.0, 1.0) * opacity.shadow * opacity.opacity, st.shadow_softness)
+            }),
+            seen: self.shadow_seen(cam, target, floor.unwrap_or(0.0)),
+            room: st.room_light,
+            floor,
+            wall,
+            time: t as f32,
+        });
     }
 
     /// Records the background and scene (not Front titles) for the current uniforms into the
@@ -3562,6 +3616,51 @@ impl Engine {
                 }
             }
         }
+        let lit = self.lit();
+        if let Some(lit) = lit {
+            lit.cast(enc, |pass| {
+                let draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
+                    pass.set_bind_group(0, globals, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.count, 0, 0..1);
+                };
+                if self.stage_active() {
+                    pass.set_pipeline(&lit.cast_stage);
+                    draw(pass, &self.globals_bg, &self.stage_mesh);
+                }
+                pass.set_pipeline(&lit.cast_device);
+                if draw_primary {
+                    match duo_meshes {
+                        Some(d) => {
+                            draw(pass, &self.globals_bg, &d.body);
+                            draw(pass, &self.globals_bg, &d.inner_screen);
+                            draw(pass, &self.outer_globals_bg, &d.outer_screen);
+                        }
+                        None => {
+                            draw(pass, &self.globals_bg, &self.body);
+                            draw(pass, &self.globals_bg, &self.screen);
+                        }
+                    }
+                }
+                for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                    if vbg.is_some() {
+                        draw(pass, &dev.globals_bg, &dev.body);
+                        draw(pass, &dev.globals_bg, &dev.screen);
+                    }
+                }
+                if draw_primary && primary_opacity >= 0.999 && self.hand.is_some() {
+                    pass.set_pipeline(&lit.cast_hand);
+                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
+                        draw(pass, &self.globals_bg, mesh);
+                    }
+                }
+            });
+        }
+        let (phone_pipe, screen_pipe, hand_pipe, stage_pipe) = match lit {
+            Some(l) => (&l.phone, &l.screen, &l.hand, &l.stage),
+            None => (&self.phone_pipe, &self.screen_pipe, &self.hand_pipe, &self.stage_pipe),
+        };
         // How the devices (and any 3D desk stage) shade themselves, before they're drawn.
         {
             let stage_on = self.stage_active();
@@ -3672,12 +3771,13 @@ impl Engine {
             });
             pass.set_bind_group(0, &self.globals_bg, &[]);
             pass.set_bind_group(1, &video_bg, &[]);
+            if let Some(l) = lit { pass.set_bind_group(3, &l.group, &[]); }
 
             pass.set_pipeline(&self.bg_pipe);
             pass.draw(0..3, 0..1);
 
             if self.stage_active() {
-                pass.set_pipeline(&self.stage_pipe);
+                pass.set_pipeline(stage_pipe);
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_bind_group(1, &video_bg, &[]);
                 pass.set_bind_group(2, &self.shadow_map_bg, &[]);
@@ -3711,12 +3811,20 @@ impl Engine {
             };
             // Shadows for all active devices (on a 3D desk stage, the real 2048x2048 PCF shadow
             // map + SSAO replace the flat 2D footprint shadow).
+            // (With real shadows only a picture still has one: it has no body to cast any.)
+            let real = self.cfg.style.real_shadows;
+            if let Some(l) = lit.filter(|_| !self.stage_active()) {
+                pass.set_bind_group(0, &self.globals_bg, &[]);
+                pass.set_bind_group(1, &video_bg, &[]);
+                pass.set_pipeline(if self.cfg.background == Background::Transparent { &l.catcher_clear } else { &l.catcher });
+                pass.draw(0..3, 0..1);
+            }
             if !self.stage_active() {
-                if draw_primary {
+                if draw_primary && (!real || self.picture.is_some()) {
                     shadow(&mut pass, &self.globals_bg, self.picture.as_ref().filter(|_| duo_meshes.is_none()));
                 }
                 for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
-                    if vbg.is_some() {
+                    if vbg.is_some() && (!real || dev.picture.is_some()) {
                         shadow(&mut pass, &dev.globals_bg, dev.picture.as_ref());
                     }
                 }
@@ -3791,11 +3899,11 @@ impl Engine {
                     Some(d) => (&d.body, &d.inner_screen),
                     None => (&self.body, &self.screen),
                 };
-                pass.set_pipeline(&self.phone_pipe);
+                pass.set_pipeline(phone_pipe);
                 pass.set_vertex_buffer(0, pb.vertices.slice(..));
                 pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..pb.count, 0, 0..1);
-                pass.set_pipeline(&self.screen_pipe);
+                pass.set_pipeline(screen_pipe);
                 if let Some((inner, _)) = &duo_screen_bgs {
                     pass.set_bind_group(1, inner, &[]);
                 }
@@ -3817,7 +3925,7 @@ impl Engine {
                 if let Some(h) = &self.hand {
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &h.skin, &[]);
-                    pass.set_pipeline(&self.hand_pipe);
+                    pass.set_pipeline(hand_pipe);
                     for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
                         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
@@ -3829,11 +3937,11 @@ impl Engine {
                 if let Some(evbg) = vbg.as_ref().filter(|_| op >= 0.999) {
                     pass.set_bind_group(0, &dev.globals_bg, &[]);
                     pass.set_bind_group(1, evbg, &[]);
-                    pass.set_pipeline(&self.phone_pipe);
+                    pass.set_pipeline(phone_pipe);
                     pass.set_vertex_buffer(0, dev.body.vertices.slice(..));
                     pass.set_index_buffer(dev.body.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..dev.body.count, 0, 0..1);
-                    pass.set_pipeline(&self.screen_pipe);
+                    pass.set_pipeline(screen_pipe);
                     pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                     pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..dev.screen.count, 0, 0..1);
@@ -3910,17 +4018,18 @@ impl Engine {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
+                    if let Some(l) = lit { pass.set_bind_group(3, &l.group, &[]); }
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &video_bg, &[]);
                     let (pb, ps) = match duo_meshes {
                         Some(d) => (&d.body, &d.inner_screen),
                         None => (&self.body, &self.screen),
                     };
-                    pass.set_pipeline(&self.phone_pipe);
+                    pass.set_pipeline(phone_pipe);
                     pass.set_vertex_buffer(0, pb.vertices.slice(..));
                     pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..pb.count, 0, 0..1);
-                    pass.set_pipeline(&self.screen_pipe);
+                    pass.set_pipeline(screen_pipe);
                     if let Some((inner, _)) = &duo_screen_bgs {
                         pass.set_bind_group(1, inner, &[]);
                     }
@@ -3965,13 +4074,14 @@ impl Engine {
                             occlusion_query_set: None,
                             multiview_mask: None,
                         });
+                        if let Some(l) = lit { pass.set_bind_group(3, &l.group, &[]); }
                         pass.set_bind_group(0, &dev.globals_bg, &[]);
                         pass.set_bind_group(1, evbg, &[]);
-                        pass.set_pipeline(&self.phone_pipe);
+                        pass.set_pipeline(phone_pipe);
                         pass.set_vertex_buffer(0, dev.body.vertices.slice(..));
                         pass.set_index_buffer(dev.body.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..dev.body.count, 0, 0..1);
-                        pass.set_pipeline(&self.screen_pipe);
+                        pass.set_pipeline(screen_pipe);
                         pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                         pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..dev.screen.count, 0, 0..1);

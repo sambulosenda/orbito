@@ -353,6 +353,10 @@ let toolDefinitions: [[String: Any]] = [
                 "exposure": ["type": "number", "description": "-2 to 2 EV (0 neutral): exposure grading across the whole frame."],
                 "contrast": ["type": "number", "description": "0.5 to 1.5 (1 neutral): contrast grading across the whole frame."],
                 "saturation": ["type": "number", "description": "0 to 2 (1 neutral, 0 monochrome): colour saturation grading across the whole frame."],
+                "light_setup": LightLook.setupSchema,
+                "lights": LightLook.lightsSchema,
+                "room_light": LightLook.roomSchema,
+                "real_shadows": LightLook.shadowsSchema,
                 "status_bar": ["type": "string", "enum": ["off", "auto", "light", "dark"], "description": "Draws a clean transparent iOS status bar (9:41, signal, Wi-Fi, battery) directly on the 3D screen. auto picks light or dark ink from the top of the recording."],
                 "status_bar_time": ["type": "string", "description": "Clock text shown in the status bar or menu bar (default \"9:41\")."],
                 "browser_frame": ["type": "string", "enum": ["off", "light", "dark"], "description": "Wraps a web/SaaS recording in a macOS browser toolbar with traffic lights and URL pill."],
@@ -901,6 +905,10 @@ let toolDefinitions: [[String: Any]] = [
                 "exposure": ["type": "number", "description": "-2..2 EV colour grading exposure."],
                 "contrast": ["type": "number", "description": "0.5..1.5 colour grading contrast."],
                 "saturation": ["type": "number", "description": "0..2 colour grading saturation."],
+                "light_setup": LightLook.setupSchema,
+                "lights": LightLook.lightsSchema,
+                "room_light": LightLook.roomSchema,
+                "real_shadows": LightLook.shadowsSchema,
                 "status_bar": ["type": "string", "enum": ["off", "auto", "light", "dark"]],
                 "browser_frame": ["type": "string", "enum": ["off", "light", "dark"]],
                 "browser_url": ["type": "string"],
@@ -2178,6 +2186,9 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             if let v = (args["exposure"] as? NSNumber)?.floatValue { options.style.gradeExposure = min(max(v, -2), 2) }
             if let v = (args["contrast"] as? NSNumber)?.floatValue { options.style.gradeContrast = min(max(v, 0.5), 1.5) }
             if let v = (args["saturation"] as? NSNumber)?.floatValue { options.style.gradeSaturation = min(max(v, 0), 2) }
+            var lightLook = LightLook(options.style)
+            try lightLook.apply(args)
+            lightLook.put(on: &options.style)
             if let sb = args["status_bar"] as? String, let mode = ScreenChrome.StatusBarStyle(rawValue: sb) {
                 options.screenChrome.statusBar = mode
             }

@@ -1676,7 +1676,9 @@ fn vs_hand(in: VIn) -> VOut {
 }
 
 @fragment
-fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
+fn fs_hand(in: VOut) -> @location(0) vec4<f32> { return hand_color(in); }
+
+fn hand_color(in: VOut) -> vec4<f32> {
     let ng = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
     // Skin over a bent knuckle is pulled taut (the vertex says how far, see `hand::Taut`): the
@@ -3384,7 +3386,9 @@ fn window_sunbeam(lp: vec3<f32>, kind: u32) -> f32 {
 }
 
 @fragment
-fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
+fn fs_stage(in: StageOut) -> @location(0) vec4<f32> { return stage_color(in); }
+
+fn stage_color(in: StageOut) -> vec4<f32> {
     let kind = u32(g.stage.x + 0.5);
     let mood = u32(g.stage.z + 0.5); // 0 = Auto, 1 = Daylight, 2 = GoldenHour, 3 = Night
     var n = normalize(in.normal);

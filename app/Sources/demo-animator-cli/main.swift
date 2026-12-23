@@ -291,6 +291,14 @@ if let v = float("--sharpen") { options.style.screenSharpen = min(max(v, 0), 1) 
 if let v = float("--exposure") { options.style.gradeExposure = min(max(v, -2), 2) }
 if let v = float("--contrast") { options.style.gradeContrast = min(max(v, 0.5), 1.5) }
 if let v = float("--saturation") { options.style.gradeSaturation = min(max(v, 0), 2) }
+if let name = take("--light-setup") {
+    guard let setup = LightSetup(rawValue: name) else {
+        print("--light-setup expects one of: \(LightSetup.allCases.map(\.rawValue).joined(separator: ", "))"); exit(2)
+    }
+    setup.put(on: &options.style)
+}
+if let v = float("--room-light") { options.style.roomLight = min(max(v, 0), 1) }
+if let i = args.firstIndex(of: "--real-shadows") { options.style.realShadows = true; args.remove(at: i) }
 if let hex = take("--custom-color") {
     guard let rgb = Rgb(hex: hex) else { print("--custom-color expects #RRGGBB"); exit(2) }
     options.style.customFinish = true

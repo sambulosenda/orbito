@@ -493,6 +493,12 @@ let guideSections: [(title: String, body: String)] = [
       `grain_whole_frame` puts it over the device and titles too, for a filmic finish.
     - `vignette` (0-1, `vignette_softness` 0-1): darkens the corners so the eye settles on the
       middle; 0.3-0.5 is gentle. Titles in front stay clear of it.
+    - `light_setup` lights the scene as a place would: blinds, window, palm, branches and water
+      throw their shapes on the backdrop, the device and the hand; neon, sunset, spotlight and
+      three-point are lamps. It dims the studio's own light (`room_light`) so the light tells.
+      Use one when the backdrop is plain; a busy picture or a desk of its own needs none.
+      `lights` places up to five by hand. `real_shadows` true has the device and hand cast
+      their own shadows, on each other too: right with a hand or several devices.
     - `hand` (light, medium, dark; none): a hand holds the phone and its thumb plays the taps;
       a second hand reaches in for the far ones (`hand_second` false: ripples only there).
       `hand_left` for the left hand. `hand_taps` (both, thumb, finger) says whose fingers
