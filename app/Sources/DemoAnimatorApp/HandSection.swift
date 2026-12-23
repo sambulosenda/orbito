@@ -54,7 +54,7 @@ struct DeviceHandSection: View {
                         .buttonStyle(InspectorPillButtonStyle())
                         .help("Tilts the camera down: from straight ahead the arm is in front of the screen.")
                 }
-                Text("It opens the lid when that opens from shut (Open the Lid, or a lid key), and comes back for what is clicked, scrolled and typed.")
+                Text("It opens the lid when that opens from shut (Open the Lid, or a lid key), and comes back for what is clicked, scrolled and typed. The other hand touches what is on its own side of the screen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)

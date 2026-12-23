@@ -480,6 +480,9 @@ struct Template: Identifiable {
     /// toward the words. Half the frame, so a two-line headline has the other half.
     static let besideWide: (x: Float, scale: Float, yaw: Float) = (0.15, 0.64, 12)
 
+    /// How large a wide device is in a tall frame: most of the way across.
+    static let wideInTall: Float = 0.88
+
     /// The device style the template leaves, from the project's. `wideDevice`: the device is
     /// wider than tall (a laptop, or a window recording floating alone).
     func style(from base: Style, aspect: OutputAspect, wideDevice: Bool = false) -> Style {
@@ -492,6 +495,8 @@ struct Template: Identifiable {
         if placement.scale == nil {
             s.deviceScale = aspect.isWide() ? wideScale ?? resting : headline ? (subtitle ? 0.6 : 0.64) : resting
         }
+        // Across a tall frame a wide device has room to spare over and under it, and none beside.
+        if wideDevice, !aspect.isWide(), placement.scale == nil { s.deviceScale = Self.wideInTall }
         // Moved the phone's way, a wide device would fill the words' half and run off the frame.
         if wideDevice, aspect.isWide(), headline, placement == .left || placement == .right {
             let side: Float = placement == .right ? 1 : -1

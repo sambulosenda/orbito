@@ -44,6 +44,12 @@ final class TemplateTests: XCTestCase {
         return model
     }
 
+    func testAWideDeviceGoesMostOfTheWayAcrossATallFrame() throws {
+        let reel = try XCTUnwrap(Template.all.first { $0.name == "Night Reel" })
+        XCTAssertEqual(reel.style(from: defaultStyle, aspect: .portrait).deviceScale, 0.64)
+        XCTAssertEqual(reel.style(from: defaultStyle, aspect: .portrait, wideDevice: true).deviceScale, Template.wideInTall)
+    }
+
     func testTimesKeepTheirDistanceFromTheNearerEnd() {
         XCTAssertEqual(SavedTemplate.fit(1, from: 10, to: 20), 1)
         XCTAssertEqual(SavedTemplate.fit(9, from: 10, to: 20), 19)
