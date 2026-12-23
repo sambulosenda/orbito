@@ -1,7 +1,7 @@
 import { TURN } from '../data/turn';
 import { frugal, reducedMotion } from './common';
 
-// ── "Put your app in 3D": turntables of Bezelcut renders with an app on their screens. ──
+// ── The hero: turntables of Bezelcut renders with an app on their screens. ──
 //
 // Each frame is a real render with the screen off. WebGL lays the picture over the glass with the
 // camera the renderer used, so it lands on the display to the pixel. Files stay in the browser.
