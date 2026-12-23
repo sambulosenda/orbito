@@ -461,32 +461,32 @@ pub fn held_spans(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker]
     out
 }
 
-/// How long the thumb takes to lie down on the shut phone's cover, and to leave it before it opens.
-const THUMB_OVER: f64 = 0.4;
-
-/// `thumb_over` for a hand `away` from the Duo (`hand::away`): a thumb on the cover comes off it to
-/// beside the edge before it opens, as it does for the fold. Straight from there to open it would
-/// go through the corner.
-pub fn thumb_lifted(over: f32, away: f32) -> f32 {
-    let t = (away / 0.1).clamp(0.0, 1.0);
-    over.min(1.0 - 0.5 * t * t * (3.0 - 2.0 * t))
+/// How far the fingers of a hand that holds a half are round the shut phone's hinge: 1 there, 0 on
+/// the half's back, where they are before the other half has swung out to them.
+pub fn fingers_round(fold_deg: f32) -> f32 {
+    1.0 - smoothstep(4.0, 60.0, fold_deg)
 }
 
-/// Where the thumb of a hand that holds the right half is at `t`: 0 on the inner screen, 0.5
-/// out beside the edge, clear of the other half as it comes over, 1 on the cover.
-pub fn thumb_over(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker], fold_deg: f32, t: f64) -> f32 {
-    let shut = stays(base_pose, base_fold_deg, markers).iter().filter(|s| s.4 < 1.0 && t >= s.1 && t <= s.2)
-        .map(|s| ((t - s.1).min(s.2 - t) / THUMB_OVER).clamp(0.0, 1.0) as f32).fold(0.0, f32::max);
-    if fold_deg < 1.0 { 0.5 + 0.5 * smoothstep(0.0, 1.0, shut) } else { 0.5 * (1.0 - smoothstep(50.0, 110.0, fold_deg)) }
+/// The times a second hand can be on the other half: while the phone lies open.
+pub fn held_open_spans(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker]) -> Vec<[f64; 2]> {
+    let mut out: Vec<[f64; 2]> = Vec::new();
+    let mut last = false;
+    for (_, there, until, pose, fold) in stays(base_pose, base_fold_deg, markers) {
+        let open = held_by(pose, fold) == HeldBy::Half && fold >= 100.0;
+        match out.last_mut() {
+            Some(span) if open && last => span[1] = until,
+            _ if open => out.push([there, until]),
+            _ => {}
+        }
+        last = open;
+    }
+    out.retain(|s| s[1] > s[0]);
+    out
 }
 
-/// The right half's frame (its middle, x away from the hinge, y along it, z out of the inner
-/// screen) in the device's space.
-pub fn right_half(state: &DuoState) -> Mat4 {
-    halves(state)[0]
-}
-
-/// Both halves' frames, the right one first; the left's x runs towards the hinge.
+/// Both halves' frames in the device's space, the right one first: a half's middle, y along the
+/// hinge, z out of the inner screen. x runs to the right: away from the hinge on the right half,
+/// towards it on the left.
 pub fn halves(state: &DuoState) -> [Mat4; 2] {
     let (left, right) = leaf_transforms(state.fold_deg);
     let middle = |x: f32| Mat4::from_translation(Vec3::new(x * 0.5, 0.0, -LEAF_T * 0.5));

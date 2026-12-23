@@ -138,6 +138,35 @@ final class HandTests: XCTestCase {
         XCTAssertFalse(Hands.canOnlyPoint(style))
     }
 
+    /// Two hands are kept with the project, and are for the Duo; one hand is what an older project has.
+    func testTwoHandsAreSaved() throws {
+        var style = defaultStyle
+        XCTAssertFalse(try JSONDecoder().decode(Style.self, from: Data(#"{"hand": 1}"#.utf8)).handBoth)
+        style.hand = Hands.Skin.light.rawValue
+        XCTAssertNil(try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(style)) as? [String: Any])["handBoth"])
+        style.handBoth = true
+        XCTAssertTrue(try JSONDecoder().decode(Style.self, from: JSONEncoder().encode(style)).handBoth)
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        XCTAssertFalse(Hands.canBeInBoth(style))
+        style.deviceSize = .duo
+        XCTAssertTrue(Hands.canBeInBoth(style))
+    }
+
+    /// A frame's picture is not held, even with Flat off (a look leaves the picture behind).
+    func testAFramePictureIsNotHeld() throws {
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        var style = defaultStyle
+        XCTAssertTrue(Hands.holds(style))
+        for model in [Bezels.builtInPrefix + "iphone-18-pro/silver", Bezels.modelPrefix + "mine"] {
+            style.deviceModel = model
+            style.deviceSize = .pro
+            XCTAssertFalse(Hands.holds(style), model)
+            XCTAssertFalse(Hands.canOnlyPoint(style), model)
+            style.deviceSize = .laptopOled
+            XCTAssertFalse(Hands.opensLid(style), model)
+        }
+    }
+
     /// With only a pointing hand the phone floats: no hand is seen but round a tap, and it comes
     /// from the side of the hand it is.
     func testOnlyAPointingHandComesForATap() async throws {

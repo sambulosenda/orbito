@@ -133,7 +133,7 @@ public enum Hands {
     /// What a hand can hold: a 3D phone, upright or on its side, an iPad (any phone with an iPad's
     /// recording) and the Duo; not a flat frame, a bezel picture or the screen alone.
     public static func holds(_ style: Style) -> Bool {
-        guard isAvailable, !style.flat, !style.screenOnly else { return false }
+        guard isAvailable, isSolid(style) else { return false }
         switch style.deviceSize {
         case .pro, .proMax, .iphone17, .air, .android, .pixelXl, .galaxy, .duo: return true
         default: return false
@@ -144,11 +144,20 @@ public enum Hands {
     /// off): a phone or an iPad. The Duo is always held.
     public static func canOnlyPoint(_ style: Style) -> Bool { holds(style) && style.deviceSize != .duo }
 
+    /// Whether it can be in two hands (`handBoth`): the Duo, while it lies open.
+    public static func canBeInBoth(_ style: Style) -> Bool { holds(style) && style.deviceSize == .duo }
+
     /// Whether a hand opens this device's lid: a 3D laptop's. It comes in as the lid opens from
     /// shut (as the laptop enters, or at a lid key), pushes it up and leaves; and, with
     /// `handPointer`, is on its trackpad while the recording's pointer moves or clicks.
     public static func opensLid(_ style: Style) -> Bool {
-        isAvailable && !style.flat && !style.screenOnly && style.deviceSize.isLaptop
+        isAvailable && isSolid(style) && style.deviceSize.isLaptop
+    }
+
+    /// Whether the device is a 3D one, as the engine draws hands on: a look can turn Flat off and
+    /// leave the frame's picture.
+    private static func isSolid(_ style: Style) -> Bool {
+        !style.flat && !style.screenOnly && !style.deviceModel.hasPrefix(Bezels.modelPrefix) && !style.deviceModel.hasPrefix(Bezels.builtInPrefix)
     }
 
     /// Whether the holding hand's thumb can press taps: on an upright phone. A phone on its side,

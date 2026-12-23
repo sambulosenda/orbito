@@ -64,10 +64,10 @@ struct Globals {
     grade: vec4<f32>,         // exposure (EV), contrast (1 neutral), saturation (1 neutral), dip-to-black (0..1)
     chrome_rect: vec4<f32>,   // x, y, w, h in 0..1 screen space occupied by the recording (default 0,0,1,1)
     screen_fx: vec4<f32>,     // close-up sharpen (0..1), chrome active (0/1), fade composite opacity (0..1), unused
-    hand_limbs: array<vec4<f32>, 4>, // a hand's shadow: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
-    hand_widths: vec4<f32>,  // and each one's half width (0: none)
-    limb_a: array<vec4<f32>, 36>, // the hands' bones in the device's space: from xyz, w thick
-    limb_b: array<vec4<f32>, 36>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
+    hand_limbs: array<vec4<f32>, 8>, // the shadows of the hands that hold it: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
+    hand_widths: array<vec4<f32>, 2>, // and each one's half width (0: none)
+    limb_a: array<vec4<f32>, 40>, // the hands' bones in the device's space: from xyz, w thick
+    limb_b: array<vec4<f32>, 40>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
     limb_n: vec4<f32>,       // how many (x)
     hand_units: vec4<f32>,   // a hand: device units to a metre, metres to a unit of its UVs, the holding hand's reach past the device, unused
     half_a: mat4x4<f32>,     // a Duo in a hand: the device's space to the right half's own (its middle, x from the hinge, z out of the inner screen)
@@ -916,8 +916,8 @@ fn fs_shadow(in: ShOut) -> @location(0) vec4<f32> {
     // are in the model's space, as `local` is). A floor shadow is the device's footprint; a hand
     // in the air leaves none there.
     if (g.shadow_geo.x < 0.5) {
-        for (var i = 0; i < 4; i++) {
-            let w = g.hand_widths[i];
+        for (var i = 0; i < 8; i++) {
+            let w = g.hand_widths[i / 4][i % 4];
             if (w > 0.0) {
                 let a = g.hand_limbs[i].xy;
                 let ab = g.hand_limbs[i].zw - a;
@@ -1424,7 +1424,7 @@ fn limb_ray(p: vec3<f32>, l: vec3<f32>, i: i32) -> vec2<f32> {
 fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var lit = 1.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 36; i++) {
+    for (var i = 0; i < 40; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let h = limb_ray(p, l, i);
@@ -1441,7 +1441,7 @@ fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
 fn limb_shade(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var sum = 1e-6;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 36; i++) {
+    for (var i = 0; i < 40; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }
         let h = limb_ray(p, l, i);
@@ -1455,7 +1455,7 @@ fn limb_shade(p: vec3<f32>, l: vec3<f32>) -> f32 {
 fn limb_light_on_skin(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var lit = 1.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 36; i++) {
+    for (var i = 0; i < 40; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }
         let h = limb_ray(p, l, i);
@@ -1479,7 +1479,7 @@ fn limb_before(p: vec3<f32>, n: vec3<f32>, i: i32) -> f32 {
 fn limb_near(p: vec3<f32>, n: vec3<f32>, reach: f32) -> f32 {
     var near = 0.0;
     let count = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 36; i++) {
+    for (var i = 0; i < 40; i++) {
         if (i >= count) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let a = g.limb_a[i].xyz;
@@ -1849,7 +1849,7 @@ fn limb_cover(p: vec3<f32>, n: vec3<f32>) -> f32 {
     var part = -1.0;
     var most = 0.0;
     let count = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 36; i++) {
+    for (var i = 0; i < 40; i++) {
         if (i >= count) { break; }
         let a = g.limb_a[i].xyz;
         let ab = g.limb_b[i].xyz - a;
@@ -3020,7 +3020,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
         var seen = 0.0;
         let r_own = normalize((g.inv_model * vec4<f32>(r, 0.0)).xyz);
         let count = i32(g.limb_n.x + 0.5);
-        for (var i = 0; i < 36; i++) {
+        for (var i = 0; i < 40; i++) {
             if (i >= count) { break; }
             if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
             let h = limb_ray(p_own, r_own, i);

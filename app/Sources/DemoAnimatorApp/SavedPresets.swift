@@ -116,6 +116,7 @@ extension Style {
         handLeft = o.handLeft
         handThumb = o.handThumb
         handHold = o.handHold
+        handBoth = o.handBoth
         handPointer = o.handPointer
         screenSharpen = o.screenSharpen
         gradeExposure = o.gradeExposure

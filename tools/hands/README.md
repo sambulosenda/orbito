@@ -213,9 +213,12 @@ which takes a 21 MB DMG past the site's 25 MiB limit for one file.
         REST="44,-24,8.55" ROLL="-30,60" TILT="-60,60" STARTS=2 TRIES=3000 $PY grip.py out/hand_r.glb out/tablet.json 214.9 281.6 5.1 --taps --grid 0 0
 
 - `duo.sh` writes the Duo's (20 s): `duo.txt`, a hand on its right half, and `duo_tall.txt`, open and
-  turned a quarter. In `duo.txt` the hold has the thumb on the inner screen, `taps` has it on the
-  cover of the shut phone, and `between` has it out beside the edge, where `duo.py` fits it clear of
-  the other half as that comes over (`duo::thumb_over` times it).
+  turned a quarter. The thumb runs along the edge, off both screens. In `duo.txt` the hold has the
+  fingers on the back of the open half, `taps` has them round the hinge of the shut phone, and
+  `between` is the hand half-way, where `duo.py` fits the fingers clear of the other half as it
+  swings (`duo::fingers_round` times it). For two hands the engine mirrors the hold onto the left
+  half, so its fingers must stay short of the middle: `BEHIND` says how far, `TURN` tips the hand so
+  they need not curl. Shut, the hand isn't turned: a fingertip would go into the cover.
 
 None of these holds has thumb cells: the thumb rests, and the other hand's finger presses the taps.
 The engine's tests check them all: fingertips on the device, and no more than 3 mm of flesh in it,

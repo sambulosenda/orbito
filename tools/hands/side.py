@@ -12,8 +12,16 @@ Q0 = {l.split()[1]: np.array([float(v) for v in l.split()[2:6]]) for l in text i
 D = np.array([float(v) for v in next(l for l in text if l.startswith("device ")).split()[1:17]]).reshape(4, 4); D[:3, 3] *= 1000
 # BACK=1: it stays on the back, a thicker device coming out towards the thumb.
 # OUT=mm: further off the side edge than it was fitted, for a palm too far into it.
+# BEHIND=x: the four fingers lie on the back, none of their tips further over it than x (mm
+# from its middle): for a device they can't reach round.
+BEHIND = float(os.environ["BEHIND"]) if os.environ.get("BEHIND") else None
 move = np.array([(NOW[0] - WAS[0]) / 2 + float(os.environ.get("OUT", "0")), (WAS[1] - NOW[1]) / 2 if A[10] == "bottom" else 0, (WAS[2] - NOW[2]) / 2 if os.environ.get("BACK") else 0])
 D[:3, 3] -= D[:3, :3] @ move        # the hand goes `move` over the device
+# TURN=deg: the hand turned that far about the palm's place on the right edge, clockwise from the front
+# (a right hand's fingers go further up, and its forearm further down).
+if os.environ.get("TURN"):
+    t = np.radians(float(os.environ["TURN"])); r = np.eye(4); r[:2, :2] = [[np.cos(t), -np.sin(t)], [np.sin(t), np.cos(t)]]
+    at = np.array([HALF[0], -30.0, 0]); r[:3, 3] = at - r[:3, :3] @ at; D = D @ r
 INV = np.linalg.inv(D); FINGERS = (1, 2, 3, 4, 5)
 def fk(q):
     g = [None] * len(H.joints)
@@ -35,9 +43,10 @@ for f in FINGERS:                    # one finger at a time: they don't move eac
     ix = [np.where(H.dom == H.idx[name(f, j)])[0][::3] for j in (1, 2, 3)]; pick = np.concatenate(ix); cut = np.cumsum([len(i) for i in ix])[:2]
     def look(x):
         g = fk({**Q, **turned(f, x)}); v = H.skin(g, pick) @ INV[:3, :3].T + INV[:3, 3]; k = H.idx[name(f, 3)]
-        return [sd(p) for p in np.split(v, cut)], INV[:3, :3] @ (g[k][:3, 3] + g[k][:3, 1] * H.len[k]) + INV[:3, 3]
+        return [-p[:, 2] - HALF[2] if BEHIND is not None and f > 1 else sd(p) for p in np.split(v, cut)], INV[:3, :3] @ (g[k][:3, 3] + g[k][:3, 1] * H.len[k]) + INV[:3, 3]
     d0, tip0 = look(np.zeros(5)); bend = 0 if f == 1 else BEND[f - 2]
     if f == 1 and THUMB: tip0 = tip0 + np.array([*THUMB, 0])
+    if BEHIND is not None and f > 1: tip0 = np.array([max(tip0[0], BEHIND), tip0[1], -HALF[2] - 6])
     def errors(x):
         d, tip = look(x); d = [np.sort(p)[:6].mean() for p in d]
         return np.array([(d[2] + 1.1) * 6, max(0, -1.2 - d[0]) * 4, max(0, -1.2 - d[1]) * 4, (x[2] - bend) * 0.12, x[0] * 0.04, x[1] * 0.08, x[3] * 0.06, x[4] * (0.08 if f == 1 else 5), *((tip - tip0) * ([0.5, 0.5, 0.05] if f == 1 and THUMB else [0.15, 0.15, 0.05]))])

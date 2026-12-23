@@ -497,6 +497,7 @@ let guideSections: [(title: String, body: String)] = [
       a second hand reaches in for the far ones (`hand_second` false: ripples only there).
       `hand_left` for the left hand. `hand_taps` (both, thumb, finger) says whose fingers
       press; `hand_hold` false floats the device, with only a finger reaching in for each tap;
+      `hand_both` true puts an open iPhone Duo in two hands, one on each half;
       `hand_times` ([[from, to], …], recording seconds) has the hand reach in to take
       the phone and let go again, in place of holding it throughout: a strong opening is the
       phone alone for a second or two, then the hand coming in. On a 3D laptop it opens the lid,

@@ -566,7 +566,7 @@ extension AgentBridge {
         let model = try window(args, change: true)
         var parts: [String] = []
         var changes: [() -> Void] = []
-        var handChange: (() -> Void)?
+        var handChange: (() -> Void)?, handCheck: (() throws -> Void)?
         if let name = args["template"] as? String {
             guard let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
                 throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
@@ -724,7 +724,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_times"].contains(where: { args[$0] != nil }) {
+        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_both", "hand_times"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -734,9 +734,6 @@ extension AgentBridge {
                 } else {
                     throw Refusal("BAD_REQUEST", "hand is none, \(Hands.Skin.names)")
                 }
-                if skin != 0, !Hands.holds(model.style), !Hands.opensLid(model.style) {
-                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid and works its trackpad: not a watch, a desktop display, a flat frame or the screen alone.")
-                }
             }
             let left = args["hand_left"] as? Bool, second = (args["hand_trackpad"] ?? args["hand_second"]) as? Bool
             var taps: Hands.Taps?
@@ -744,9 +741,20 @@ extension AgentBridge {
                 guard let t = Hands.Taps(rawValue: name.lowercased()) else { throw Refusal("BAD_REQUEST", "hand_taps is both, thumb or finger") }
                 taps = t
             }
-            let hold = args["hand_hold"] as? Bool
-            if hold == false, !Hands.canOnlyPoint(model.style) {
-                throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
+            let hold = args["hand_hold"] as? Bool, both = args["hand_both"] as? Bool
+            // Against the device this call leaves it with, once everything is changed: what a
+            // refusal undoes.
+            let gives = skin.map { $0 != 0 } ?? false
+            handCheck = {
+                if gives, !Hands.holds(model.style), !Hands.opensLid(model.style) {
+                    throw Refusal("BAD_REQUEST", "A hand holds a 3D phone or iPad, or opens a 3D laptop's lid and works its trackpad: not a watch, a desktop display, a flat frame or the screen alone.")
+                }
+                if hold == false, !Hands.canOnlyPoint(model.style) {
+                    throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
+                }
+                if both == true, !Hands.canBeInBoth(model.style) {
+                    throw Refusal("BAD_REQUEST", "hand_both (two hands) is for a 3D iPhone Duo.")
+                }
             }
             // The times the hand is in the picture for, recording seconds; none: throughout.
             var times: [HandClip]?
@@ -774,6 +782,7 @@ extension AgentBridge {
                 }
                 if let taps { taps.apply(to: &model.style) }
                 if let hold { model.style.handHold = hold }
+                if let both { model.style.handBoth = both }
                 if let times { model.hands = times }
             }
         }
@@ -1266,6 +1275,7 @@ extension AgentBridge {
         let name = parts.count == 1 ? parts[0] : "Style Change"
         _ = try await model.agentStep(name, agent: agent, group: group(args)) {
             for change in changes { change() }
+            try handCheck?()
             // The preview takes a moment to rebuild for a new shape or template.
             try await Task.sleep(for: .milliseconds(300))
         }
@@ -1338,6 +1348,7 @@ extension AgentBridge {
             r["hand_second"] = st.handPointer
             r["hand_taps"] = Hands.Taps(st).rawValue
             if Hands.canOnlyPoint(st) { r["hand_hold"] = st.handHold }
+            if Hands.canBeInBoth(st) { r["hand_both"] = st.handBoth }
             if !model.hands.isEmpty { r["hand_times"] = model.hands.map { [r3(Float($0.start)), r3(Float($0.end))] } }
         } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
             r["hand"] = skin.title.lowercased()

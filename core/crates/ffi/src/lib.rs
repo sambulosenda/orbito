@@ -176,6 +176,9 @@ pub struct Style {
     /// in, for each touch: the one `hand_left` says. (A Duo is always held.)
     #[uniffi(default = true)]
     pub hand_hold: bool,
+    /// An iPhone Duo that lies open is in two hands, one on each half. (Shut it is in one.)
+    #[uniffi(default = false)]
+    pub hand_both: bool,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -1504,6 +1507,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 hand_pointer: true,
                 hand_thumb: true,
                 hand_hold: true,
+                hand_both: false,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -2509,6 +2513,8 @@ struct HandConfig {
     thumb: bool,
     /// No hand holds the device: the pointing one (then the left if `left`) presses every touch.
     points: bool,
+    /// Two hands hold an open Duo.
+    both: bool,
 }
 
 /// The file of the hand that opens a laptop's lid: a `Pointer`, not a grip.
@@ -2534,11 +2540,11 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     let folder = HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?;
     if style.device_size == DeviceSize::Duo {
         // By its right half, with the right hand: the left one would have to let go as it opens.
-        return Some(HandConfig { folder, skin, size: style.device_size, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false, points: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: "duo.txt", left: false, pointer: style.hand_pointer, thumb: false, points: false, both: style.hand_both });
     }
     if matches!(style.device_size, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled) {
         // Nothing to hold: the hand opens the lid, and is on the trackpad while the pointer moves.
-        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false, points: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false, points: false, both: false });
     }
     let (upright, sideways) = match style.device_size {
         DeviceSize::Pro => ("grip.txt", "side.txt"),
@@ -2562,7 +2568,7 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
         },
     };
     let points = !style.hand_hold;
-    Some(HandConfig { folder, skin, size: style.device_size, grip, left: style.hand_left, pointer: style.hand_pointer || points, thumb: style.hand_thumb && !points, points })
+    Some(HandConfig { folder, skin, size: style.device_size, grip, left: style.hand_left, pointer: style.hand_pointer || points, thumb: style.hand_thumb && !points, points, both: false })
 }
 
 fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), String> {
@@ -2584,6 +2590,7 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
             model: assets.model.clone(),
             hold: None,
             hold_tall: None,
+            both: false,
             thumb: false,
             pointer: Some((read(LID)?, c.left)),
             trackpad: if c.pointer { Some(read(TRACKPAD)?) } else { None },
@@ -2603,6 +2610,7 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
         model: assets.model.clone(),
         hold: (!c.points).then_some((grip, c.left)),
         hold_tall: if c.grip == "duo.txt" { Some(hand_grip(&c.folder, "duo_tall.txt")?) } else { None },
+        both: c.both,
         thumb: c.thumb,
         pointer,
         trackpad: None,

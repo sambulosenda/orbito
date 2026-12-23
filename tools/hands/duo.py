@@ -1,7 +1,9 @@
 # The holds of an iPhone Duo by its right half, joined into the one file the engine reads: open
-# (side.py on the whole phone laid flat), closed (side.py on the shut one, BACK=1), and between them
-# the thumb out beside the edge, clear of the other half as it swings over. All in the frame of the
-# right half: its middle, x away from the hinge, y up, z out of the inner screen.
+# (side.py on the whole phone laid flat: the fingers on its back), closed (side.py on the shut one,
+# BACK=1: the fingers round the hinge), and between them the fingers off that edge as the other half
+# swings out. The thumb is beside the edge throughout. All in the frame of the right half: its
+# middle, x away from the hinge, y up, z out of the inner screen. The left hand holds the left half
+# the same way, mirrored.
 # usage: duo.py <hand_r.glb> <open.txt> <closed.txt> <out.txt>
 import sys, numpy as np, glb
 H = glb.Hand(sys.argv[1]); W, HT, T, GAP = 82.3, 117.8, 5.2, 0.9; rng = np.random.default_rng(5)
@@ -19,7 +21,7 @@ def onto(m, at): m = m.copy(); m[:3, 3] += m[:3, :3] @ np.array(at, float); retu
 A, B = read(sys.argv[2]), read(sys.argv[3])
 for g in A.values(): g["m"] = onto(g["m"], (W / 2, 0, 0))
 for g in B.values(): g["m"] = onto(g["m"], (0, 0, -(T + GAP) / 2))
-NAMES = sorted(A["hold"]["q"]); THUMB = [f"finger1-{j}.R" for j in (1, 2, 3)]; WRIST = H.rest[H.idx["wrist.R"]][:3, 3]
+NAMES = sorted(A["hold"]["q"]); WRIST = H.rest[H.idx["wrist.R"]][:3, 3]
 def slerp(a, b, k):
     d = float(a @ b)
     if d < 0: b, d = -b, -d
@@ -36,7 +38,7 @@ def fk(q):
 def placed(g): R = g["m"][:3, :3].T; return glb.mat_quat(R), R @ (WRIST - g["m"][:3, 3])
 (RA, PA), (RB, PB) = placed(A["hold"]), placed(B["hold"]); QA, QB = A["hold"]["q"], B["hold"]["q"]
 print("the hand moves between open and closed, mm", (PB - PA).round(1).tolist())
-SUB = np.arange(len(H.v))[::12]; TH = np.where(np.isin(H.dom, [H.idx[n] for n in THUMB]))[0][::4]
+SUB = np.arange(len(H.v))[::12]
 def pose(QM, k, ix):
     q = {n: bend(QA[n], QM[n], QB[n], k) for n in NAMES}; r = glb.quat_mat(bend(RA, slerp(RA, RB, 0.5), RB, k)); p = PA + (PB - PA) * k
     return (H.skin(fk(q), ix) - WRIST) @ r.T + p
@@ -47,24 +49,24 @@ def leaves(v, fold):                 # how far skin is from either half, the oth
     # the other half lies along (cos a, sin a) from the hinge (over this one shut, away from it flat), its back beyond
     x, z = h[:, 0] * np.cos(a) + h[:, 2] * np.sin(a), -h[:, 0] * np.sin(a) + h[:, 2] * np.cos(a)
     return np.minimum(box(v, LEAF), box(np.c_[x - W / 2, h[:, 1], z - T / 2 - GAP / 2], LEAF))
-def shift(fold): s = np.clip((fold - 50) / 60, 0, 1); return 0.5 * (1 - s * s * (3 - 2 * s))      # the engine's, moving
+def shift(fold): s = np.clip((fold - 4) / 56, 0, 1); return 1 - s * s * (3 - 2 * s)      # the engine's (duo.rs, `fingers_round`)
+FINGERS = [[f"finger{f}-{j}.R" for j in (1, 2, 3)] for f in (2, 3, 4)]; TH = np.where(np.isin(H.dom, [H.idx[n] for f in FINGERS for n in f]))[0][::6]
 def middle(e):
     QM = {n: slerp(QA[n], QB[n], 0.5) for n in NAMES}
-    for n, t in zip(THUMB, ((e[0], e[1], e[2]), (e[3], 0, 0), (e[4], 0, 0))):
-        want = glb.mat_quat(glb.quat_mat(QM[n]) @ glb.euler(t)); QM[n] = slerp(QM[n], want, 2.0)       # the path only goes half way to it
+    for i, f in enumerate(FINGERS):
+        for j, n in enumerate(f):
+            want = glb.mat_quat(glb.quat_mat(QM[n]) @ glb.euler((e[3 * i + j], 0, 0))); QM[n] = slerp(QM[n], want, 2.0)       # the path only goes half way to it
     return QM
-FOLDS = (0, 6, 15, 30, 50, 75, 100, 130, 160, 180)
+FOLDS = (4, 10, 16, 22, 28, 34, 40, 46, 52, 60)
 def cost(e):
-    QM = middle(e); c = sum(float((np.maximum(0, 2.5 - leaves(pose(QM, shift(f), TH), f)) ** 2).sum()) for f in FOLDS[:7])
-    c += sum(float((np.maximum(0, -1.0 - leaves(pose(QM, k, TH), 0)) ** 2).sum()) for k in (0.6, 0.7, 0.8, 0.9)) + sum(float((np.maximum(0, -1.0 - leaves(pose(QM, k, TH), 180)) ** 2).sum()) for k in (0.1, 0.2, 0.3, 0.4))
-    return c / len(TH) * 40 + float(((np.array(e) / 25) ** 2).sum())
-x = np.zeros(5); c = cost(x); print("thumb straight across: cost", round(c, 1))
+    QM = middle(e); c = sum(float((np.maximum(0, -1.0 - leaves(pose(QM, shift(f), TH), f)) ** 2).sum()) for f in FOLDS)
+    return c / len(TH) * 60 + float(((np.array(e) / 30) ** 2).sum())
+x = np.zeros(9); c = cost(x); print("fingers straight across: cost", round(c, 1))
 for it in range(500):
-    ix = rng.choice(5, rng.integers(1, 4), replace=False); y = x.copy(); y[ix] += rng.normal(0, 14 if it < 300 else 4, len(ix)); y = np.clip(y, -60, 60); cy = cost(y)
+    ix = rng.choice(9, rng.integers(1, 5), replace=False); y = x.copy(); y[ix] += rng.normal(0, 12 if it < 300 else 4, len(ix)); y = np.clip(y, -60, 40); cy = cost(y)
     if cy < c: x, c = y, cy
-QM = middle(x); print("thumb out beside the edge: cost", round(c, 1), "turned", x.round(0).tolist())
-print("nearest mm (minus: inside) as it folds", {f: round(float(leaves(pose(QM, shift(f), SUB), f).min()), 1) for f in FOLDS})
-print("  thumb leaving the cover", {k: round(float(leaves(pose(QM, k, SUB), 0).min()), 1) for k in (1.0, 0.9, 0.8, 0.7, 0.6, 0.5)})
+QM = middle(x); print("fingers off the edge: cost", round(c, 1), "turned", x.round(0).tolist())
+print("nearest mm (minus: inside) as it folds", {f: round(float(leaves(pose(QM, shift(f), SUB), f).min()), 1) for f in (0, *FOLDS, 75, 90, 120, 150, 180)})
 def block(q, m):
     m = m.copy(); m[:3, 3] /= 1000
     return "device " + " ".join(f"{v:.6f}" for v in m.ravel()) + "\n" + "".join(f"joint {n} " + " ".join(f"{v:.6f}" for v in q[n]) + "\n" for n in NAMES)
