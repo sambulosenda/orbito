@@ -91,10 +91,8 @@ private struct LightControls: View {
                     .help("A small lamp's shadows are crisp, a big one's soft")
                 ValueSlider("Shadow", value: $light.shadow, in: 0...1, format: .percent, default: 0.85)
             }
-            RotationBall(title: "Where the light is", yaw: $light.yawDeg, pitch: $light.pitchDeg,
-                         yawRange: -180...180, pitchRange: -89...89)
+            LightPad(yaw: $light.yawDeg, pitch: $light.pitchDeg, color: light.color.swiftUI)
                 .frame(width: 84)
-                .help("Drag to move the light round the device")
         }
         InspectorPair {
             ValueSlider("Distance", value: $light.distance, in: 1.5...12, format: .multiplier, default: 5)
@@ -124,6 +122,73 @@ private struct LightControls: View {
                     .help("How fast it moves: leaves in a breeze, water")
             }
         }
+    }
+}
+
+/// Where a light is, seen from the camera: in the middle it shines from the front, on the inner
+/// ring from the side, above or below, and outside that from behind. The dot is under the pointer.
+struct LightPad: View {
+    @Binding var yaw: Float
+    @Binding var pitch: Float
+    let color: Color
+    @State private var from: CGPoint?
+
+    /// How far round from the front the pad's edge is, in degrees.
+    nonisolated static let reach = 165.0
+
+    var body: some View {
+        GeometryReader { g in
+            let r = min(g.size.width, g.size.height) / 2 - 1
+            let c = CGPoint(x: g.size.width / 2, y: g.size.height / 2)
+            let at = Self.point(yaw: yaw, pitch: pitch)
+            let behind = hypot(at.x, at.y) > 90 / Self.reach
+            ZStack {
+                Circle().fill(Color.primary.opacity(0.1))
+                Circle().strokeBorder(Color.primary.opacity(0.18), lineWidth: 1)
+                Circle().fill(color.opacity(0.22)).frame(width: 2 * r * 90 / Self.reach)
+                Circle().strokeBorder(Color.primary.opacity(0.3), lineWidth: 1).frame(width: 2 * r * 90 / Self.reach)
+                RoundedRectangle(cornerRadius: 2).strokeBorder(Color.primary.opacity(0.45), lineWidth: 1).frame(width: 8, height: 14)
+                Circle()
+                    .fill(behind ? Color.accentColor.opacity(0.45) : Color.accentColor)
+                    .overlay(Circle().strokeBorder(Color.white.opacity(0.85), lineWidth: 1.5))
+                    .frame(width: 12, height: 12)
+                    .position(x: c.x + r * at.x, y: c.y - r * at.y)
+            }
+            .contentShape(Circle())
+            .gesture(DragGesture(minimumDistance: 0)
+                .onChanged { v in
+                    let start = from ?? at
+                    if from == nil { from = start }
+                    let to = NSEvent.modifierFlags.contains(.option)
+                        ? CGPoint(x: start.x + v.translation.width / r * 0.1, y: start.y - v.translation.height / r * 0.1)
+                        : CGPoint(x: (v.location.x - c.x) / r, y: (c.y - v.location.y) / r)
+                    (yaw, pitch) = Self.angles(at: to)
+                }
+                .onEnded { _ in from = nil })
+        }
+        .aspectRatio(1, contentMode: .fit)
+        .help("Where the light is, seen from the camera: in the middle it is in front, on the ring beside, outside the ring behind · Option for fine steps")
+        .accessibilityElement()
+        .accessibilityLabel("Where the light is")
+        .accessibilityValue("Turned \(Int(yaw.rounded())) degrees, raised \(Int(pitch.rounded())) degrees")
+    }
+
+    /// The light's place on the pad (-1...1, up is up).
+    nonisolated static func point(yaw: Float, pitch: Float) -> CGPoint {
+        let y = Double(yaw) * .pi / 180, p = Double(pitch) * .pi / 180
+        let (dx, dy, dz) = (sin(y) * cos(p), sin(p), cos(y) * cos(p))
+        let round = acos(max(-1, min(1, dz))) * 180 / .pi, flat = hypot(dx, dy)
+        guard flat > 1e-6 else { return CGPoint(x: dz > 0 ? 0 : 1, y: 0) }
+        let out = min(1, round / reach)
+        return CGPoint(x: dx / flat * out, y: dy / flat * out)
+    }
+
+    nonisolated static func angles(at p: CGPoint) -> (yaw: Float, pitch: Float) {
+        let out = hypot(p.x, p.y)
+        guard out > 1e-6 else { return (0, 0) }
+        let round = min(1, out) * reach * .pi / 180
+        let (dx, dy, dz) = (p.x / out * sin(round), p.y / out * sin(round), cos(round))
+        return (Float(atan2(dx, dz) * 180 / .pi), max(-89, min(89, Float(asin(max(-1, min(1, dy))) * 180 / .pi))))
     }
 }
 

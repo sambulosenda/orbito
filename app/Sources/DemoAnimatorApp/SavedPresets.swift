@@ -143,12 +143,18 @@ struct PresetLibrary: Codable {
     /// Whole scenes, in a file made to be sent only (they are kept in `TemplateStore`).
     var templates: [PackedTemplate]? = nil
 
-    /// DEMO_ANIMATOR_PRESETS_FILE overrides it (tests).
+    /// DEMO_ANIMATOR_PRESETS_FILE overrides it (tests). A test copy of the app, with a bundle id of
+    /// its own, has a folder of its own: what is saved in it stays out of the user's presets.
     static var url: URL {
         if let path = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_PRESETS_FILE"] { return URL(fileURLWithPath: path) }
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Orbito", isDirectory: true)
-        return dir.appendingPathComponent("Presets.json")
+        return url(in: dir, bundleID: Bundle.main.bundleIdentifier)
+    }
+
+    static func url(in folder: URL, bundleID: String?) -> URL {
+        let own = bundleID == nil || bundleID == "com.sambulosenda.orbito"
+        return (own ? folder : folder.appendingPathComponent(bundleID!, isDirectory: true)).appendingPathComponent("Presets.json")
     }
 
     static func load() -> PresetLibrary {

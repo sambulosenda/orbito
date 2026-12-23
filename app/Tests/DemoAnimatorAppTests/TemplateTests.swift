@@ -44,6 +44,27 @@ final class TemplateTests: XCTestCase {
         return model
     }
 
+    func testATestCopyKeepsItsPresetsOutOfTheUsers() {
+        let folder = URL(fileURLWithPath: "/a")
+        for id in [nil, "com.sambulosenda.orbito"] { XCTAssertEqual(PresetLibrary.url(in: folder, bundleID: id).path, "/a/Presets.json") }
+        XCTAssertEqual(PresetLibrary.url(in: folder, bundleID: "com.sambulosenda.orbito.qa").path, "/a/com.sambulosenda.orbito.qa/Presets.json")
+    }
+
+    func testALightIsWhereItsDotIs() {
+        for (yaw, pitch) in [(-50, 35), (0, 0), (40, -20), (120, 30), (-90, 0), (0, 80)] as [(Float, Float)] {
+            let back = LightPad.angles(at: LightPad.point(yaw: yaw, pitch: pitch))
+            XCTAssertEqual(back.yaw, yaw, accuracy: 0.1)
+            XCTAssertEqual(back.pitch, pitch, accuracy: 0.1)
+        }
+        let left = LightPad.point(yaw: -50, pitch: 35)
+        XCTAssertTrue(left.x < 0 && left.y > 0)
+        // Inside the ring a light never ends up behind, wherever it is dragged from.
+        for a in stride(from: 0.0, to: 2 * .pi, by: 0.3) {
+            let at = LightPad.angles(at: CGPoint(x: cos(a) * 0.5, y: sin(a) * 0.5))
+            XCTAssertLessThan(abs(at.yaw), 90)
+        }
+    }
+
     func testAWideDeviceGoesMostOfTheWayAcrossATallFrame() throws {
         let reel = try XCTUnwrap(Template.all.first { $0.name == "Night Reel" })
         XCTAssertEqual(reel.style(from: defaultStyle, aspect: .portrait).deviceScale, 0.64)
