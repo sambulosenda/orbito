@@ -1038,6 +1038,29 @@ pub fn pointer_playing(grip: Option<(&Grip, bool)>, tracks: &[TouchTrack], t: f6
     None
 }
 
+/// A laptop's touches by the hand that plays them: first the one that does most (the `left`, or
+/// the right), then the other, which has what is on its own side. Reached for by the first, the
+/// far side would have the whole screen behind its arm.
+pub fn by_side(tracks: &[TouchTrack], left: bool) -> [Vec<TouchTrack>; 2] {
+    const FAR: f32 = 0.60;
+    const NEAR: f32 = 0.45;
+    let mut sorted: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty()).collect();
+    sorted.sort_by(|a, b| a.begin().total_cmp(&b.begin()));
+    let mut out = [Vec::new(), Vec::new()];
+    let mut last: Option<(f64, usize)> = None;
+    for tr in sorted {
+        // How far over from the first hand's side it is, along all of a drag.
+        let x = tr.points.iter().map(|p| p.x).sum::<f32>() / tr.points.len() as f32;
+        let over = if left { x } else { 1.0 - x };
+        // In the middle, whichever hand is there already.
+        let there = last.filter(|(end, _)| tr.begin() - end < P_STAY).map_or(0, |l| l.1);
+        let who = if over > FAR { 1 } else if over < NEAR { 0 } else { there };
+        last = Some((tr.end(), who));
+        out[who].push(tr.clone());
+    }
+    out
+}
+
 /// Where the pointing hand goes for `pose`: its own space (see `HandModel::pointing`) to the
 /// device's. `screen` is the screen's half size and `screen_z` its glass, in the device's units;
 /// `unit` is those units to a metre. A left hand comes in from the left.
@@ -1675,6 +1698,18 @@ mod tests {
 
     /// The texture's scale on skin is the hand's: a forearm drawn at half the scale has a
     /// quarter of the texture for as much skin, and doesn't pull the measure its way.
+    #[test]
+    fn a_laptops_screen_is_touched_by_the_hand_nearer() {
+        let tap = |t: f32, x: f32| TouchTrack { points: vec![crate::touch::TouchPoint { t, x, y: 0.5 }, crate::touch::TouchPoint { t: t + 0.1, x, y: 0.5 }] };
+        let xs = |v: &[TouchTrack]| v.iter().map(|t| t.points[0].x).collect::<Vec<_>>();
+        // (0.5 straight after one on the right is that hand's; after a wait, the first's again)
+        let taps = [tap(1.0, 0.1), tap(2.0, 0.9), tap(3.0, 0.5), tap(9.0, 0.5)];
+        let [first, other] = by_side(&taps, true);
+        assert_eq!((xs(&first), xs(&other)), (vec![0.1, 0.5], vec![0.9, 0.5]));
+        let [first, other] = by_side(&taps, false);
+        assert_eq!((xs(&first), xs(&other)), (vec![0.9, 0.5, 0.5], vec![0.1]));
+    }
+
     #[test]
     fn the_textures_scale_is_the_hands_not_the_forearms() {
         let mut m = two_joint_hand();

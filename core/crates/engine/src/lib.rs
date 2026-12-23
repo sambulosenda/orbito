@@ -172,6 +172,10 @@ struct Globals {
     half_a: [[f32; 4]; 4],
     half_b: [[f32; 4]; 4],
     half_box: [f32; 4],
+    /// A laptop's keys that are down: across, along, half as wide, how far down;
+    keys: [[f32; 4]; 4],
+    /// and half of each from back to front.
+    keys_deep: [f32; 4],
 }
 
 /// A hand to hold the main device (see `hand.rs`).
@@ -258,7 +262,7 @@ struct GpuPointer {
     touch: Option<(Vec<mesh::Vertex>, Vec<hand::Limb>)>,
     /// Where it was last drawn (rounded), and the mesh there; none while it is out of the picture.
     mesh: std::sync::Mutex<(Option<Vec<i32>>, Option<GpuMesh>)>,
-    /// The same for the other hand, that types with it.
+    /// The same for the other hand, that types with it and touches the screen's far side.
     other: std::sync::Mutex<(Option<Vec<i32>>, Option<GpuMesh>)>,
 }
 
@@ -1737,25 +1741,43 @@ impl Engine {
         type_hand::Keyboard { dims: &self.dims, base: &base, unit: h.units[0] }.hands(&self.typing, &spans, self.touch_offset, t, p.left, hand)
     }
 
-    /// The hand that touches a laptop's screen at `t`: its pose, and its own space to the device's.
-    fn screen_hand(&self, t: f64) -> Option<(hand::PointerPose, Mat4)> {
-        let (h, base) = (self.hand.as_ref()?, self.dims.base?);
-        let p = h.pointer.as_ref().filter(|p| p.touch.is_some())?;
+    /// A laptop's keys that its hands have down at `t` (`Globals::keys`).
+    fn keys_down(&self, t: f64) -> ([[f32; 4]; 4], [f32; 4]) {
+        let (mut keys, mut deep) = ([[0.0; 4]; 4], [0.0; 4]);
+        if self.typing.is_empty() || !self.laptop_hands(t).iter().flatten().any(|h| h.typing > 0.0) { return (keys, deep) }
+        let Some(h) = &self.hand else { return (keys, deep) };
+        let down = self.typing.down(t + self.touch_offset).into_iter().filter_map(|(key, k)| Some((laptop::key_place(&self.dims, key)?, laptop::key_depth(&self.dims, key), k)));
+        for (i, ((at, half), depth, k)) in down.take(4).enumerate() {
+            keys[i] = [at.x, at.y, half, type_hand::TRAVEL * h.units[0] * k];
+            deep[i] = depth;
+        }
+        (keys, deep)
+    }
+
+    /// The hands that touch a laptop's screen at `t`, each from its own side: their pose, and
+    /// their own space to the device's.
+    fn screen_hands(&self, t: f64) -> [Option<(hand::PointerPose, Mat4)>; 2] {
+        let Some((h, base)) = self.hand.as_ref().zip(self.dims.base) else { return [None; 2] };
+        let Some((p, touch)) = h.pointer.as_ref().and_then(|p| Some((p, p.touch.as_ref()?))) else { return [None; 2] };
         let st = &self.cfg.style;
         let angle = |t: f64| self.lid_open(&base, t) * base.rest_deg();
         let typing = if p.keys.is_some() { type_hand::spans(&self.typing, self.touch_offset, st.motion_delay.max(0.0) as f64, angle) } else { Vec::new() };
-        // It is one hand: not while it types or is on the lid, nor with the lid hardly open.
+        // Not while they type or one is on the lid, nor with the lid hardly open.
         let free = |from: f64, to: f64| {
             typing.iter().all(|s| to < s[0] - type_hand::COME || from > s[1] + type_hand::COME)
                 && (0..=8).map(|i| from + (to - from) * i as f64 / 8.0).all(|t| angle(t) >= pad_hand::CLEAR && self.laptop_hand(t).is_none())
         };
-        let touches: Vec<_> = self.touches.iter().filter(|tr| {
+        let can = |tr: &TouchTrack| {
             let (from, to) = (tr.begin() - self.touch_offset, tr.end() - self.touch_offset);
             // (a look at those that could matter now is enough)
             (from - t).abs().min((to - t).abs()) < 6.0 && free(from - hand::POINT_IN, to + hand::POINT_OUT)
-        }).cloned().collect();
-        let pose = hand::pointer_playing(None, &touches, t + self.touch_offset, self.cfg.screen_aspect)?;
-        Some((pose, hand::laptop_placement(&p.touch.as_ref()?.0, pose, self.dims.screen_half(), self.dims.screen_z, h.units[0], p.left, &base)))
+        };
+        let mut hands = hand::by_side(&self.touches, p.left).into_iter().zip([p.left, !p.left]).map(|(mut touches, left)| {
+            touches.retain(can);
+            let pose = hand::pointer_playing(None, &touches, t + self.touch_offset, self.cfg.screen_aspect)?;
+            Some((pose, hand::laptop_placement(&touch.0, pose, self.dims.screen_half(), self.dims.screen_z, h.units[0], left, &base)))
+        });
+        [hands.next().flatten(), hands.next().flatten()]
     }
 
     /// What the first of them does when it isn't typing.
@@ -1813,8 +1835,9 @@ impl Engine {
                 let place = o.arm.place(&base, h.units[0], left);
                 limbs.extend(h.model.pointing_limbs(&o.pose(&p.pose, p.pad.as_ref(), p.keys.as_ref())).iter().map(|l| hand::Limb { part: l.part + part, ..l.transformed(&place, h.units[0]) }));
             }
-            if let Some(((_, place), (_, own))) = self.screen_hand(t).zip(p.touch.as_ref()) {
-                limbs.extend(own.iter().map(|l| l.transformed(&place, h.units[0])));
+            for (hand, part) in self.screen_hands(t).into_iter().zip([0.0, 40.0]) {
+                let Some(((_, place), (_, own))) = hand.zip(p.touch.as_ref()) else { continue };
+                limbs.extend(own.iter().map(|l| hand::Limb { part: l.part + part, ..l.transformed(&place, h.units[0]) }));
             }
         } else if let Some((p, m)) = h.pointer.as_ref().and_then(|p| Some((p, self.pointer_placement(h, p, pointing?, t)))) {
             // The pointing hand's fingers are not the holding hand's: their parts are numbered apart.
@@ -1936,9 +1959,8 @@ impl Engine {
         if let Some(p) = &h.pointer {
             let (_, screen_z) = self.pointed_screen(t);
             let round = |v: f32| (v * 20000.0).round() as i32;
-            let screen = self.screen_hand(t);
-            let pointing = pointing.or(screen.map(|s| s.0));
-            let point = |pose: hand::PointerPose| {
+            let screens = self.screen_hands(t);
+            let point = |pose: hand::PointerPose, screen: Option<(hand::PointerPose, Mat4)>| {
                 let glass = screen_z + 0.0002 * h.units[0];
                 let (own, place) = match (screen, &p.touch) {
                     (Some((_, place)), Some((own, _))) => (own, place),
@@ -1947,14 +1969,14 @@ impl Engine {
                 hand::pointing_vertices(own, h.model.tip(2), &place, glass, 0.001 * h.units[0])
             };
             let laptop = self.laptop_hands(t);
-            for (mesh, o, left) in [(&p.mesh, laptop[0], p.left), (&p.other, laptop[1], !p.left)] {
-                let pointing = pointing.filter(|_| left == p.left);
+            for (mesh, o, screen, left) in [(&p.mesh, laptop[0], screens[0], p.left), (&p.other, laptop[1], screens[1], !p.left)] {
+                let pointing = pointing.filter(|_| left == p.left).or(screen.map(|s| s.0));
                 let key = o.map(|o| o.key()).or(pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press].map(round).to_vec()).map(|mut key| { key.extend(screen.iter().flat_map(|s| s.1.to_cols_array()).map(round)); key }));
                 let mut guard = mesh.lock().unwrap_or_else(|e| e.into_inner());
                 if guard.0 != key || (key.is_some() && guard.1.is_none()) {
                     let mesh = o.zip(self.dims.base).map(|(o, base)| {
                         o.vertices(&h.model, &o.pose(&p.pose, p.pad.as_ref(), p.keys.as_ref()), &base, h.units[0], left)
-                    }).or_else(|| pointing.map(point));
+                    }).or_else(|| pointing.map(|pose| point(pose, screen)));
                     let mesh = mesh.map(|mesh| upload_vertices(&self.device, &mesh, &h.triangles[left as usize], "pointing hand"));
                     *guard = (key, mesh);
                 }
@@ -2946,6 +2968,7 @@ impl Engine {
         } else {
             1.0
         };
+        let keys = self.keys_down(t);
         let (halves, half_box) = if self.is_duo() && self.hand.is_some() {
             let state = self.duo_screens(t).0;
             let half = duo::right_half_body(false).half;
@@ -3167,6 +3190,8 @@ impl Engine {
             half_a: halves[0],
             half_b: halves[1],
             half_box,
+            keys: keys.0,
+            keys_deep: keys.1,
         };
         let mut g = g;
         for (i, l) in self.hand_limbs(t).iter().enumerate() {

@@ -515,6 +515,33 @@ mod tests {
     }
 
     #[test]
+    fn a_floor_with_a_wall_behind_is_a_sweep_only_for_lights_set_up_by_hand() {
+        let mut lights = [SceneLight::default(); MAX_LIGHTS];
+        let both = |key| Surroundings { key, floor: Some(-1.0), wall: Some(-2.6), ..around() };
+        // The scene's own shadow, made real, falls where it always did.
+        assert_eq!(gpu_set(&lights, &both(Some((Vec3::Y, 0.8, 0.5)))).info[1], 1.0);
+        lights[0].on = true;
+        let set = gpu_set(&lights, &both(Some((Vec3::Y, 0.8, 0.5))));
+        assert_eq!((set.info[1], set.info[2], set.info[3], set.more[3]), (2.0, -1.0, -2.6, COVE));
+    }
+
+    #[test]
+    fn a_laptop_has_light_on_the_wall_and_the_desk() {
+        let shot = |intensity: f32| scene(move |c| {
+            c.style.device_size = crate::mesh::DeviceSize::Laptop;
+            c.style.shadow_opacity = 0.0;
+            c.style.room_light = 0.4;
+            c.style.lights[0] = SceneLight { on: true, yaw_deg: -40.0, pitch_deg: 35.0, spread_deg: 75.0, intensity, ..Default::default() };
+        });
+        let (Some(dim), Some(lit)) = (shot(0.001), shot(1.0)) else { return };
+        // Over the lid and beside it on the wall; before the deck on the desk.
+        for (x, y) in [(160, 8), (30, 60), (290, 60), (60, 150)] {
+            let i = y * 320 + x;
+            assert!(lit[i] > dim[i] + 15, "at {x}, {y}: {} from {}", lit[i], dim[i]);
+        }
+    }
+
+    #[test]
     fn numbers_that_are_not_numbers_do_no_harm() {
         let l = SceneLight { on: true, distance: f32::NAN, size: f32::INFINITY, spread_deg: 900.0, intensity: f32::NAN, aim: [f32::NAN; 2], ..Default::default() };
         let g = gpu_light(&l, &around());

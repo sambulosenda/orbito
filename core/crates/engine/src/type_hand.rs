@@ -33,6 +33,9 @@ const THUMB: Vec2 = Vec2::new(-0.013, -0.034);
 const OUT: [f32; 5] = [0.0, 0.011, 0.012, 0.011, 0.003];
 const IN: [f32; 5] = [0.0, -0.011, -0.012, -0.011, -0.008];
 
+/// How far a key goes down, and the finger with it (metres).
+pub const TRAVEL: f32 = 0.0009;
+
 /// What is held down with a key.
 pub const COMMAND: u8 = 1;
 pub const CONTROL: u8 = 2;
@@ -60,6 +63,13 @@ struct Press {
     to: f64,
     key: char,
     finger: usize,
+}
+
+impl Press {
+    /// How far down the key is at `t` (0..1).
+    fn down(&self, t: f64) -> f32 {
+        ease((t - self.from + 0.06) / 0.055) * (1.0 - ease((t - self.to) / 0.09))
+    }
 }
 
 /// All that is typed, by the hand that types it: the left's and the right's.
@@ -155,6 +165,21 @@ impl Plan {
     pub fn is_empty(&self) -> bool {
         self.busy.is_empty()
     }
+
+    /// The keys that are down at `t` (the recording's seconds), and how far (0..1), the furthest first.
+    pub fn down(&self, t: f64) -> Vec<(char, f32)> {
+        let mut out: Vec<(char, f32)> = Vec::new();
+        for p in self.hands.iter().flatten().filter(|p| t > p.from - 0.1 && t < p.to + 0.1) {
+            let k = p.down(t);
+            match out.iter_mut().find(|o| o.0 == p.key) {
+                Some(o) => o.1 = o.1.max(k),
+                None => out.push((p.key, k)),
+            }
+        }
+        out.retain(|o| o.1 > 0.0);
+        out.sort_by(|a, b| b.1.total_cmp(&a.1));
+        out
+    }
 }
 
 /// The times the hands are on the keys, in the video's seconds: `offset` is the recording's time
@@ -248,7 +273,7 @@ impl Keyboard<'_> {
             if let Some(pose) = self.reach(p, right).1 { to[pose][f] = to[pose][f].max(going) }
             // It is lifted as it goes, and struck down.
             raised[f] = raised[f].max(0.62 * ease((t - p.from + 0.18) / 0.10) * (1.0 - ease((t - p.from + 0.065) / 0.055)));
-            let on = ease((t - p.from + 0.06) / 0.055) * (1.0 - ease((t - p.to) / 0.09));
+            let on = p.down(t);
             down[f] = down[f].max(on);
             push = push.max(on);
         }
@@ -288,7 +313,7 @@ impl Keyboard<'_> {
         let at = self.home(right) + Vec2::new(1.0, -1.0) * (self.gone(presses, right, t) + Vec2::X * room * self.unit + 0.0012 * self.unit * Vec2::new(wander(t, seed + 0.3), wander(t, seed + 0.9)) * (1.0 - push));
         let mut arm = Arm { ball: Vec3::ZERO, yaw: YAW.to_radians(), slope: SLOPE.to_radians(), roll: (-ROLL - 180.0).to_radians() };
         // The caps stand a hair under the deck. The hand gives a little with each press.
-        let height = BALL - 0.0002 + 0.0012 * (1.0 - push) + 0.050 * high;
+        let height = BALL - 0.0002 + 0.0012 * (1.0 - push) - TRAVEL * push + 0.050 * high;
         arm.ball = self.base.point(at.x, at.y, 0.0) + up * height * self.unit + (front * 0.36 - arm.level(self.base) * 0.10 + up * 0.03) * gone * self.unit;
         LaptopHand::on_keys(arm, keys)
     }
@@ -351,6 +376,17 @@ mod tests {
     }
 
     const SIZES: [DeviceSize; 4] = [DeviceSize::Laptop, DeviceSize::Laptop16, DeviceSize::LaptopOled, DeviceSize::Laptop16Oled];
+
+    #[test]
+    fn a_key_is_down_while_it_is_typed_and_up_after() {
+        let plan = Plan::new(&typed("aL", 1.0, 2.0));
+        assert_eq!(plan.down(1.02), vec![('a', 1.0)]);
+        assert!(plan.down(1.3).is_empty());
+        // A capital has shift down with it.
+        let mut two: Vec<char> = plan.down(1.52).into_iter().map(|k| k.0).collect();
+        two.sort();
+        assert_eq!(two, { let mut v = vec!['l', key::SHIFT_LEFT]; v.sort(); v });
+    }
 
     #[test]
     fn every_key_that_can_be_typed_has_a_place_and_a_finger() {

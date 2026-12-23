@@ -73,6 +73,8 @@ struct Globals {
     half_a: mat4x4<f32>,     // a Duo in a hand: the device's space to the right half's own (its middle, x from the hinge, z out of the inner screen)
     half_b: mat4x4<f32>,     // and to the left half's
     half_box: vec4<f32>,     // half a half's width, height and depth; 1 = a Duo (0: the device is one box)
+    keys: array<vec4<f32>, 4>, // a laptop's keys that are down: across, along from the deck's back edge, half as wide, how far down
+    keys_deep: vec4<f32>,    // and half of each from back to front
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -1137,9 +1139,23 @@ struct Lid {
     material: f32,
 };
 
+// How far a point of a laptop's base goes down with a key that is typed.
+fn key_down(pos: vec3<f32>) -> vec3<f32> {
+    if (g.keys[0].w <= 0.0) { return vec3<f32>(0.0); }
+    let up = vec3<f32>(0.0, g.laptop.y, g.laptop.x);
+    let p = pos - vec3<f32>(0.0, g.laptop_hinge.x, g.laptop_hinge.y);
+    let along = dot(p, vec3<f32>(0.0, -g.laptop.x, g.laptop.y));
+    // (the deck's own top is cut round the keys, and its underside is far below them)
+    if (dot(p, up) < -0.5 * g.laptop.w) { return vec3<f32>(0.0); }
+    for (var i = 0; i < 4; i++) {
+        if (g.keys[i].w > 0.0 && abs(p.x - g.keys[i].x) < g.keys[i].z && abs(along - g.keys[i].y) < g.keys_deep[i]) { return up * g.keys[i].w; }
+    }
+    return vec3<f32>(0.0);
+}
+
 fn turn_lid(in: VIn) -> Lid {
     if (in.material < 50.0) {
-        return Lid(in.pos, in.normal, in.material);
+        return Lid(in.pos - key_down(in.pos), in.normal, in.material);
     }
     let c = g.lid.x;
     let s = g.lid.y;

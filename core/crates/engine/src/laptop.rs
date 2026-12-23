@@ -630,6 +630,11 @@ pub fn key_place(d: &PhoneDims, which: char) -> Option<(Vec2, f32)> {
     Option::None
 }
 
+/// Half of a key from back to front (the up and down arrows share one key's room).
+pub fn key_depth(d: &PhoneDims, which: char) -> f32 {
+    pitch(d) * if [key::LEFT, key::UP, key::DOWN, key::RIGHT].contains(&which) { 0.25 } else { 0.5 }
+}
+
 /// The keys that type nothing of their own.
 pub mod key {
     pub const RETURN: char = '\n';
