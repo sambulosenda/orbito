@@ -1678,7 +1678,7 @@ impl Engine {
             if h.second.is_some() {
                 // (no third hand presses what is in two)
                 let two = self.second_times();
-                points.retain(|tr| [tr.begin() - 0.8, tr.begin(), tr.end() + 0.8].iter().all(|&t| hand::away(&two, t) >= 1.0));
+                points.retain(|tr| hand::clear_of(&two, tr));
             }
             let pointer = h.pointer.as_ref().and_then(|_| hand::pointer_playing(None, &points, at, aspect));
             let away = hand::away(&spans, at);

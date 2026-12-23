@@ -449,7 +449,8 @@ pub fn held_spans(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMarker]
     let mut out: Vec<[f64; 2]> = Vec::new();
     let mut last = HeldBy::Nothing;
     for (_, there, until, pose, fold) in stays(base_pose, base_fold_deg, markers) {
-        let by = held_by(pose, fold);
+        // (one the next cuts short is only the way there, unless it goes on from the same hold)
+        let by = if until > there || held_by(pose, fold) == last { held_by(pose, fold) } else { HeldBy::Nothing };
         match out.last_mut() {
             Some(span) if by == last && by != HeldBy::Nothing => span[1] = until,
             _ if by != HeldBy::Nothing => out.push([there, until]),
@@ -472,7 +473,7 @@ pub fn held_open_spans(base_pose: DuoPose, base_fold_deg: f32, markers: &[FoldMa
     let mut out: Vec<[f64; 2]> = Vec::new();
     let mut last = false;
     for (_, there, until, pose, fold) in stays(base_pose, base_fold_deg, markers) {
-        let open = held_by(pose, fold) == HeldBy::Half && fold >= 100.0;
+        let open = held_by(pose, fold) == HeldBy::Half && fold >= 100.0 && (last || until > there);
         match out.last_mut() {
             Some(span) if open && last => span[1] = until,
             _ if open => out.push([there, until]),

@@ -386,6 +386,33 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         XCTAssertTrue(model.style.handBoth)
     }
 
+    /// The user's brand kit is for every project, so it changes only with a step that is made.
+    func testARefusedStepLeavesTheBrandKit() async throws {
+        let model = try await makeLoadedModel(duration: 8)
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("presets-\(UUID().uuidString).json")
+        setenv("DEMO_ANIMATOR_PRESETS_FILE", file.path, 1)
+        let mine = model.presets
+        model.presets.brand = nil
+        defer {
+            model.presets = mine
+            unsetenv("DEMO_ANIMATOR_PRESETS_FILE")
+            try? FileManager.default.removeItem(at: file)
+        }
+        model.style.deviceSize = .pro
+        AgentBridge.shared.testModels = [model]
+        let brand: [String: Any] = ["project": "live:\(model.agentID)", "save_brand": true, "brand_name": "Acme", "brand_color": "#22AA55"]
+        let no = try await callBridge("set_style", args: brand.merging(["hand_both": true]) { $1 })
+        XCTAssertEqual(no["ok"] as? Bool, false, "\(no)")
+        XCTAssertNil(model.presets.brand)
+        // Kept with a step that is made, and with nothing else to change.
+        let yes = try await callBridge("set_style", args: brand.merging(["hand": "light"]) { $1 })
+        XCTAssertEqual(yes["ok"] as? Bool, true, "\(yes)")
+        XCTAssertEqual(model.presets.brand?.name, "Acme")
+        let alone = try await callBridge("set_style", args: brand.merging(["brand_name": "Other"]) { $1 })
+        XCTAssertEqual(alone["ok"] as? Bool, true, "\(alone)")
+        XCTAssertEqual(model.presets.brand?.name, "Other")
+    }
+
     func testSetStyleCustomFinishNotchGradingChromeOuterVideoAndCustomSizeOverBridge() async throws {
         let model = try await makeLoadedModel(duration: 8)
         let cover = try makeTempStill(width: 140, height: 204)

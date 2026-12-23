@@ -465,6 +465,12 @@ pub fn away(spans: &[[f64; 2]], t: f64) -> f32 {
     spans.iter().map(near).fold(1.0, f64::min) as f32
 }
 
+/// Whether the pointing hand can come, make the touch and go again with nothing of a hand's `spans`
+/// (see `away`) in the way.
+pub fn clear_of(spans: &[[f64; 2]], tr: &TouchTrack) -> bool {
+    !spans.is_empty() && spans.iter().all(|&[from, to]| tr.end() + 0.8 <= from || tr.begin() - 0.8 >= to)
+}
+
 /// Whose each touch is: the holding hand's thumb's, and the pointing hand's. A touch made while
 /// no hand is in the picture (see `away`) is nobody's. The thumb takes what it reaches (see
 /// `Grip::held`) if it is let (`thumb`) and has the time: after a hand has come in it must
@@ -2311,6 +2317,18 @@ mod tests {
         assert_eq!(duo::held_open_spans(Closed, 0.0, &[to(2.0, Book, 150.0), to(5.0, Open, 180.0), to(9.0, Closed, 0.0), to(12.0, OpenPortrait, 180.0)]), [[3.0, 9.0]]);
         assert_eq!(duo::held_open_spans(Open, 180.0, &[]), [[f64::NEG_INFINITY, f64::INFINITY]]);
         assert!(duo::held_open_spans(Closed, 0.0, &[]).is_empty());
+        // An opening another cuts short: the hand comes once the phone is open, not when the first
+        // would have been. A shutting cut short still sends it away.
+        let slow = |at, pose, fold_deg| FoldMarker { duration: 5.0, ..to(at, pose, fold_deg) };
+        assert_eq!(duo::held_open_spans(Closed, 0.0, &[slow(2.0, Open, 180.0), to(3.0, Open, 180.0)]), [[4.0, f64::INFINITY]]);
+        assert_eq!(duo::held_open_spans(Open, 180.0, &[slow(2.0, Closed, 0.0), to(3.0, Open, 180.0)]), [[f64::NEG_INFINITY, 2.0], [4.0, f64::INFINITY]]);
+        assert_eq!(duo::held_open_spans(Open, 180.0, &[slow(2.0, Book, 150.0), to(3.0, Open, 180.0)]), [[f64::NEG_INFINITY, f64::INFINITY]]);
+        assert_eq!(duo::held_spans(Tabletop, 100.0, &[slow(2.0, Open, 180.0), to(3.0, Open, 180.0)]), [[4.0, f64::INFINITY]]);
+        // No third hand presses it meanwhile, however long the touch.
+        let touch = |from: f32, to: f32| TouchTrack { points: [from, to].map(|t| crate::touch::TouchPoint { t, x: 0.5, y: 0.5 }).to_vec() };
+        let two = [[3.0, 10.0]];
+        assert!(clear_of(&two, &touch(1.0, 2.0)) && clear_of(&two, &touch(11.0, 12.0)) && clear_of(&[[f64::NEG_INFINITY; 2]], &touch(1.0, 12.0)));
+        assert!(!clear_of(&two, &touch(1.0, 12.0)) && !clear_of(&two, &touch(1.0, 2.5)) && !clear_of(&two, &touch(5.0, 6.0)) && !clear_of(&[], &touch(1.0, 2.0)));
     }
 
     #[test]

@@ -567,6 +567,7 @@ extension AgentBridge {
         var parts: [String] = []
         var changes: [() -> Void] = []
         var handChange: (() -> Void)?, handCheck: (() throws -> Void)?
+        var keepBrand: (() -> Void)?
         if let name = args["template"] as? String {
             guard let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
                 throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
@@ -827,9 +828,13 @@ extension AgentBridge {
                 throw Refusal("NOTHING_TO_DO", "There's no brand kit yet: give brand_name, brand_logo, brand_color, brand_accent or brand_font (save_brand keeps them).")
             }
             if args["save_brand"] as? Bool == true {
+                // Once the step is made: it is for every project, so what a refusal undoes hasn't got it.
+                keepBrand = { model.brandKit = kit }
                 // The logo kept with Bezelcut's own files, as the app keeps one chosen there.
-                if let logo = kit.logo, logo != model.brandKit.logo { kit.logo = AppModel.keepBrandLogo(logo) ?? logo }
-                model.brandKit = kit
+                changes.append {
+                    if let logo = kit.logo, logo != model.brandKit.logo { kit.logo = AppModel.keepBrandLogo(logo) ?? logo }
+                }
+                if args["apply_brand"] as? Bool != true { parts.append("Brand Kit") }
             }
             if args["apply_brand"] as? Bool == true {
                 try unlocked(model, .titles)
@@ -1279,6 +1284,7 @@ extension AgentBridge {
             // The preview takes a moment to rebuild for a new shape or template.
             try await Task.sleep(for: .milliseconds(300))
         }
+        keepBrand?()
         var r = describe(model)
         r["motion"] = motionPresets.first { $0.preset == model.motion }?.name
         r["background"] = model.backgroundMode.rawValue
