@@ -16,6 +16,7 @@ struct SceneLight {
 struct SceneLights {
     info: vec4<f32>,     // how many; 2 a floor that curves up into a wall, 1 a floor, 0 a wall, -1 neither; the floor's y; the wall's z
     more: vec4<f32>,     // how much of the shadows shows, the backdrop's lift, the room's own light left on, the curve's radius
+    tone: vec4<f32>,     // the backdrop's own colour (linear; black: its light isn't eased)
     lights: array<SceneLight, 6>,
 };
 
@@ -369,6 +370,17 @@ fn ls_caught(frag: vec2<f32>) -> Caught {
     return Caught(lit.diffuse * k, mix(1.0, lit.kept, k), 1.0);
 }
 
+/// Coloured lamps on a pale backdrop would drive every channel past white where they meet: the
+/// light eases off as the backdrop nears white under it, in its own colour.
+fn ls_eased(light: vec3<f32>) -> vec3<f32> {
+    let seen = light * ls.tone.rgb;
+    let m = max(max(seen.r, seen.g), seen.b);
+    let start = 0.9;
+    let rest = 0.45;
+    if (m <= start) { return light; }
+    return light * (start + rest * (1.0 - exp(-(m - start) / rest))) / m;
+}
+
 @fragment
 fn fs_catcher(in: BgOut) -> @location(0) vec4<f32> {
     let c = ls_caught(in.pos.xy);
@@ -377,7 +389,7 @@ fn fs_catcher(in: BgOut) -> @location(0) vec4<f32> {
     // Blended as backdrop x this + this x alpha: the lift shows light on black, and is taken
     // back where there is none (a shade under 1 there is a shade darker by nothing seen).
     let room = mix(1.0, ls.more.z, c.there);
-    let light = (vec3<f32>(c.kept) + (1.0 - c.kept) * tint) * room + c.light;
+    let light = ls_eased((vec3<f32>(c.kept) + (1.0 - c.kept) * tint) * room + c.light);
     let extra = max(max(c.light.r, c.light.g), c.light.b);
     return vec4<f32>(light, ls.more.y * extra / (1.0 + extra));
 }

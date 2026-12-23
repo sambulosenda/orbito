@@ -38,37 +38,44 @@ struct SceneLightsSection: View {
                 .help("How much of the scene's own light stays on beside these")
             if !model.style.lights.isEmpty {
                 lightPicker
-                if model.style.lights.indices.contains(index) { LightControls(light: $model.style.lights[index]) }
+                LightControls(light: light(index))
             }
         }
         .help("Up to five lights round the device, each with its own shadow, and patterns to shine through")
+    }
+
+    /// One of the lights, to change. (Never by its place alone: a view that goes as the list gets
+    /// shorter is still asked for its values once more.)
+    private func light(_ i: Int) -> Binding<SceneLight> {
+        Binding(get: { model.style.lights.indices.contains(i) ? model.style.lights[i] : .plain },
+                set: { new in if model.style.lights.indices.contains(i) { model.style.lights[i] = new } })
     }
 
     private var index: Int { min(chosen, max(0, model.style.lights.count - 1)) }
 
     private var lightPicker: some View {
         HStack(spacing: 8) {
-            ForEach(model.style.lights.indices, id: \.self) { i in
-                SwatchChip(color: model.style.lights[i].color.swiftUI, name: "Light \(i + 1)", size: 22, selected: i == index) { chosen = i }
-                    .opacity(model.style.lights[i].on ? 1 : 0.35)
+            ForEach(Array(model.style.lights.enumerated()), id: \.offset) { i, light in
+                SwatchChip(color: light.color.swiftUI, name: "Light \(i + 1)", size: 22, selected: i == index) { chosen = i }
+                    .opacity(light.on ? 1 : 0.35)
             }
             Spacer(minLength: 0)
             Button {
                 var new = SceneLight.plain
-                // Across from the last one, so that it is seen to be there.
-                new.yawDeg = Style.wrappedYaw((model.style.lights.last?.yawDeg ?? 40) + 100)
+                new.yawDeg = SceneLight.across(from: model.style.lights)
                 model.style.lights.append(new)
                 chosen = model.style.lights.count - 1
-            } label: { Image(systemName: "plus") }
+            } label: { Image(systemName: "plus").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .disabled(model.style.lights.count >= SceneLight.most)
                 .help(model.style.lights.count >= SceneLight.most ? "Five lights at most" : "Add a light")
                 .accessibilityLabel("Add a light")
             Button {
                 let i = index
+                guard model.style.lights.indices.contains(i) else { return }
                 model.style.lights.remove(at: i)
                 chosen = max(0, i - 1)
                 if model.style.lights.isEmpty { model.style.roomLight = 1 }
-            } label: { Image(systemName: "trash") }
+            } label: { Image(systemName: "trash").frame(width: 24, height: 24).contentShape(Rectangle()) }
                 .help("Remove this light")
                 .accessibilityLabel("Remove this light")
         }

@@ -65,6 +65,12 @@ final class TemplateTests: XCTestCase {
         }
     }
 
+    func testANewLightIsPutInFrontOnTheEmptierSide() {
+        XCTAssertEqual(SceneLight.across(from: []), 40)
+        XCTAssertEqual(SceneLight.across(from: LightSetup.blinds.lights), 40)
+        XCTAssertEqual(SceneLight.across(from: LightSetup.threePoint.lights), -40)
+    }
+
     func testAWideDeviceGoesMostOfTheWayAcrossATallFrame() throws {
         let reel = try XCTUnwrap(Template.all.first { $0.name == "Night Reel" })
         XCTAssertEqual(reel.style(from: defaultStyle, aspect: .portrait).deviceScale, 0.64)

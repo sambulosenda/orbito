@@ -53,6 +53,12 @@ extension SceneLight: Codable {
     /// A plain white lamp, up and to the left.
     public static var plain: SceneLight { SceneLight(color: Rgb(r: 1, g: 1, b: 1), pattern: .none) }
 
+    /// Where a new light goes: in front, on the side with fewer, so that it is seen to be there.
+    public static func across(from lights: [SceneLight]) -> Float {
+        let right = lights.filter { $0.yawDeg > 0 }.count
+        return right * 2 > lights.count ? -40 : 40
+    }
+
     private struct Key: CodingKey {
         let stringValue: String
         var intValue: Int? { nil }

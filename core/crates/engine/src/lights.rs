@@ -120,6 +120,8 @@ struct GpuSet {
     /// how much of the shadows shows by where the camera is; the backdrop's lift; the
     /// room's own light left on; the radius of the curve between floor and wall
     more: [f32; 4],
+    /// the backdrop's own colour, linear, for its light to ease off near white (`own_colour`)
+    tone: [f32; 4],
     lights: [GpuLight; LAYERS],
 }
 
@@ -137,7 +139,15 @@ pub(crate) struct Surroundings {
     pub seen: f32,
     /// The scene's own light left on (`Style::room_light`).
     pub room: f32,
+    /// The backdrop's own colours (sRGB).
+    pub backdrop: [[f32; 3]; 2],
     pub time: f32,
+}
+
+/// The brighter of a backdrop's two colours in each channel, linear.
+fn own_colour([a, b]: [[f32; 3]; 2]) -> [f32; 4] {
+    let c = |i: usize| linear(finite(a[i], 0.0, 1.0, 0.0).max(finite(b[i], 0.0, 1.0, 0.0)));
+    [c(0), c(1), c(2), 0.0]
 }
 
 fn linear(c: f32) -> f32 {
@@ -230,6 +240,8 @@ fn gpu_set(lights: &[SceneLight; MAX_LIGHTS], s: &Surroundings) -> GpuSet {
     // (With only the key light's shadow made real, the scene's light is as it was.)
     let room = if n > s.key.is_some() as usize { finite(s.room, 0.0, 1.0, 1.0) } else { 1.0 };
     set.more = [s.seen, 0.02, room, COVE];
+    // (Shadows alone leave the light as it was.)
+    set.tone = if n > s.key.is_some() as usize { own_colour(s.backdrop) } else { [0.0; 4] };
     set
 }
 
@@ -481,7 +493,21 @@ mod tests {
     use super::*;
 
     fn around() -> Surroundings {
-        Surroundings { aim: Vec3::ZERO, spread: 1.0, key: None, floor: None, wall: Some(-0.8), seen: 1.0, room: 0.5, time: 0.0 }
+        Surroundings { aim: Vec3::ZERO, spread: 1.0, key: None, floor: None, wall: Some(-0.8), seen: 1.0, room: 0.5, backdrop: [[0.5; 3]; 2], time: 0.0 }
+    }
+
+    #[test]
+    fn a_pale_backdrop_is_not_lit_past_white() {
+        assert_eq!(own_colour([[0.0, 1.0, 0.0], [1.0, f32::NAN, 0.0]]), [1.0, 1.0, 0.0, 0.0]);
+        // Two strong coloured lamps on a pale wall keep a colour.
+        let lamp = |yaw_deg: f32, color: [f32; 3]| SceneLight { on: true, yaw_deg, pitch_deg: 20.0, intensity: 3.0, spread_deg: 70.0, shadow: 0.0, color, ..Default::default() };
+        let Some(px) = colours(move |c| {
+            (c.bg_top, c.bg_bottom) = ([0.86, 0.78, 0.7], [0.86, 0.78, 0.7]);
+            (c.style.lights[0], c.style.lights[1]) = (lamp(-60.0, [1.0, 0.24, 0.5]), lamp(60.0, [0.24, 0.48, 1.0]));
+        }) else { return };
+        let i = (90 * 320 + 20) * 4;
+        let (lo, hi) = (px[i..i + 3].iter().min().unwrap(), px[i..i + 3].iter().max().unwrap());
+        assert!(hi - lo > 60, "washed out: {:?}", &px[i..i + 3]);
     }
 
     #[test]
@@ -550,6 +576,11 @@ mod tests {
 
     /// The mean brightness of each pixel of a small phone scene on a light wall; none without a GPU.
     fn scene(edit: impl Fn(&mut crate::EngineConfig)) -> Option<Vec<i32>> {
+        Some(colours(edit)?.chunks(4).map(|p| (p[0] as i32 + p[1] as i32 + p[2] as i32) / 3).collect())
+    }
+
+    /// The same as RGBA8.
+    fn colours(edit: impl Fn(&mut crate::EngineConfig)) -> Option<Vec<u8>> {
         let mut cfg = crate::EngineConfig::new(320, 180, 0.46);
         cfg.preset = crate::Preset::Static;
         cfg.msaa = 1;
@@ -559,8 +590,7 @@ mod tests {
         edit(&mut cfg);
         let engine = crate::Engine::new(cfg).ok()?;
         let tex = engine.texture_from_rgba(16, 32, &[40, 40, 40, 255].repeat(16 * 32));
-        let px = engine.render_to_rgba(4.0, &tex.create_view(&Default::default()));
-        Some(px.chunks(4).map(|p| (p[0] as i32 + p[1] as i32 + p[2] as i32) / 3).collect())
+        Some(engine.render_to_rgba(4.0, &tex.create_view(&Default::default())))
     }
 
     #[test]

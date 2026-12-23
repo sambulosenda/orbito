@@ -3551,6 +3551,7 @@ impl Engine {
             }),
             seen: self.shadow_seen(cam, target, floor.unwrap_or(0.0)),
             room: st.room_light,
+            backdrop: [self.cfg.bg_top, self.cfg.bg_bottom],
             floor,
             wall,
             time: t as f32,
