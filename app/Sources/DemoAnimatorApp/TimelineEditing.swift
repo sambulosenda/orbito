@@ -60,7 +60,7 @@ extension AppModel {
             case .censor(let id): return censors.first { $0.id == id }.map(TimelineItem.censor)
             case .audio(let id): return audio.clips.first { $0.id == id }.map(TimelineItem.audio)
             case .caption(let id): return captions.cues.first { $0.id == id }.map(TimelineItem.caption)
-            case .tap, .music, .deviceTrack, .rotation, .fold, .cover, .card, .callout, .hand: return nil
+            case .tap, .music, .deviceTrack, .rotation, .fold, .cover, .card, .callout, .hand, .typing: return nil
             }
         }
     }
@@ -193,6 +193,7 @@ extension AppModel {
             case .shot(let id): shots.removeAll { $0.id == id }
             case .censor(let id): censors.removeAll { $0.id == id }
             case .hand(let id): hands.removeAll { $0.id == id }
+            case .typing(let id): setTyping(typing.filter { $0.id != id })
             case .audio(let id): audio.clips.removeAll { $0.id == id }
             case .tap(let t): if let i = tapIndex(atEdited: t) { tapIndices.append(i) }
             case .music: audio.music = nil

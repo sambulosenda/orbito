@@ -64,6 +64,63 @@ struct DeviceHandSection: View {
     }
 }
 
+/// One text the hands type: its words, when it starts and how fast.
+private struct TypingRow: View {
+    @Environment(AppModel.self) private var model
+    let typed: TypedText
+
+    var body: some View {
+        let edits = model.edits
+        let length = Float(max(0.1, edits?.duration ?? model.sourceDuration))
+        VStack(alignment: .leading, spacing: 6) {
+            if let keys = typed.recorded {
+                Text(keys.contains { $0.until != nil } ? "What's typed in the recording" : "The recording's shortcuts")
+                    .font(.callout)
+                    .help("The hands type for as long as something was typed. Bezelcut doesn't know what, or how many keys: only shortcuts are the keys they were.")
+            } else {
+                TextField("Text to type", text: Binding(get: { typed.text }, set: { v in change(typed.id) { $0.text = v } }), axis: .vertical)
+                    .textFieldStyle(.roundedBorder)
+                    .lineLimit(1...4)
+                InspectorPair {
+                    ValueSlider("Starts", value: Binding(get: { Float(edits?.editedTime(ofSource: typed.start) ?? typed.start) },
+                                                         set: { v in change(typed.id) { $0.start = edits?.sourceTime(at: Double(v)) ?? Double(v) } }),
+                                in: 0...length, format: .seconds)
+                    ValueSlider("Speed", value: Binding(get: { Float(typed.rate / TypedText.defaultRate) },
+                                                        set: { v in change(typed.id) { $0.rate = Double(v) * TypedText.defaultRate } }),
+                                in: Float(TypedText.rates.lowerBound / TypedText.defaultRate)...Float(TypedText.rates.upperBound / TypedText.defaultRate), format: .multiplier)
+                }
+            }
+        }
+    }
+
+    private func change(_ id: UUID, _ change: (inout TypedText) -> Void) {
+        guard let i = model.typing.firstIndex(where: { $0.id == id }) else { return }
+        change(&model.typing[i])
+    }
+}
+
+/// What the hands type at one place, picked on the timeline.
+struct TypingInspector: View {
+    @Environment(AppModel.self) private var model
+    let id: UUID
+
+    var body: some View {
+        if let typed = model.typing.first(where: { $0.id == id }) {
+            InspectorSection("Typing", id: "typing") {
+                TypingRow(typed: typed)
+                Text(typed.recorded == nil
+                     ? "Both hands type this on the laptop's keyboard. Drag its bar to move it, or an end to type slower or faster."
+                     : "The hands type along with the recording, so this stays where it was typed.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Delete", role: .destructive) { model.removeTyping(id) }
+                    .buttonStyle(InspectorPillButtonStyle())
+            }
+        }
+    }
+}
+
 extension AppModel {
     /// Whether a hand works the laptop's trackpad or its keys in this video: it is on, with something to do.
     var handIsOnDeck: Bool {
@@ -102,6 +159,12 @@ extension AppModel {
             if let trackpad { s.handPointer = trackpad }
             if let touch { s.handTouchScreen = touch }
         }
+    }
+
+    func removeTyping(_ id: UUID) {
+        checkpoint()
+        setTyping(typing.filter { $0.id != id })
+        if case .typing(id) = selection { selection = nil }
     }
 
     /// The same for what is typed.
@@ -149,49 +212,21 @@ private struct TypingRows: View {
     @Environment(AppModel.self) private var model
 
     var body: some View {
-        let edits = model.edits
-        let length = Float(max(0.1, edits?.duration ?? model.sourceDuration))
         ForEach(model.typing) { typed in
             HStack(spacing: 6) {
-                VStack(alignment: .leading, spacing: 6) {
-                    if let keys = typed.recorded {
-                        Text(keys.contains { $0.until != nil } ? "What's typed in the recording" : "The recording's shortcuts")
-                            .font(.callout)
-                            .help("The hands type for as long as something was typed. Bezelcut doesn't know what, or how many keys: only shortcuts are the keys they were.")
-                    } else {
-                        TextField("Text to type", text: Binding(get: { typed.text }, set: { v in change(typed.id) { $0.text = v } }), axis: .vertical)
-                            .textFieldStyle(.roundedBorder)
-                            .lineLimit(1...4)
-                        InspectorPair {
-                            ValueSlider("Starts", value: Binding(get: { Float(edits?.editedTime(ofSource: typed.start) ?? typed.start) },
-                                                                 set: { v in change(typed.id) { $0.start = edits?.sourceTime(at: Double(v)) ?? Double(v) } }),
-                                        in: 0...length, format: .seconds)
-                            ValueSlider("Speed", value: Binding(get: { Float(typed.rate / TypedText.defaultRate) },
-                                                                set: { v in change(typed.id) { $0.rate = Double(v) * TypedText.defaultRate } }),
-                                        in: Float(TypedText.rates.lowerBound / TypedText.defaultRate)...Float(TypedText.rates.upperBound / TypedText.defaultRate), format: .multiplier)
-                        }
-                    }
-                }
-                Button {
-                    model.checkpoint()
-                    model.setTyping(model.typing.filter { $0.id != typed.id })
-                } label: { Image(systemName: "minus.circle") }
+                TypingRow(typed: typed)
+                Button { model.removeTyping(typed.id) } label: { Image(systemName: "minus.circle") }
                     .buttonStyle(.plain)
                     .help("Remove this typing")
             }
         }
         Button("Add Typing") {
             model.checkpoint()
-            let at = edits?.sourceTime(at: model.preview.time) ?? model.preview.time
+            let at = model.edits?.sourceTime(at: model.preview.time) ?? model.preview.time
             model.setTyping(model.typing + [TypedText(text: "Hello there", start: at)])
         }
             .buttonStyle(InspectorPillButtonStyle())
             .help("Both hands type some text on the laptop's keyboard, from the playhead on.")
-    }
-
-    private func change(_ id: UUID, _ change: (inout TypedText) -> Void) {
-        guard let i = model.typing.firstIndex(where: { $0.id == id }) else { return }
-        change(&model.typing[i])
     }
 }
 

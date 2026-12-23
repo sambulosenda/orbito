@@ -64,6 +64,23 @@ public struct TypedText: Identifiable, Equatable, Sendable, Codable {
 
     /// When its last key is pressed.
     public var end: Double { presses.last?.t ?? start }
+
+    /// How long after the last key its bar on the timeline goes on for.
+    public static let settle = 0.3
+
+    /// Puts its bar at `from`...`to` (recording seconds): moved there or, `resized`, typed at the
+    /// speed that fills it. Past the fastest and slowest it stays as it is.
+    public mutating func span(from: Double, to: Double, resized: Bool) {
+        guard recorded == nil else { return }
+        if resized {
+            let now = end - start, wanted = to - from - Self.settle
+            guard now > 0, wanted > 0 else { return }
+            let faster = rate * now / wanted
+            guard Self.rates.contains(faster) else { return }
+            rate = faster
+        }
+        start = max(0, from)
+    }
 }
 
 public enum Typing {

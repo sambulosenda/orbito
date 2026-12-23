@@ -104,6 +104,9 @@ extension AppModel {
         case .hand(let id):
             guard hands.contains(where: { $0.id == id }) else { return nil }
             return InspectedItem(key: "hand.\(id)", symbol: "hand.raised", name: "Hand")
+        case .typing(let id):
+            guard typing.contains(where: { $0.id == id }) else { return nil }
+            return InspectedItem(key: "typing.\(id)", symbol: "keyboard", name: "Typing")
         case .tap(let t):
             guard tapIndex(atEdited: t) != nil else { return nil }
             return InspectedItem(key: "tap.\(t)", symbol: "hand.tap", name: "Tap")
@@ -764,6 +767,8 @@ struct ItemPage: View {
             if let censor = model.binding(censor: id) { CensorInspector(censor: censor, preview: preview) }
         case .hand(let id):
             HandClipInspector(id: id)
+        case .typing(let id):
+            TypingInspector(id: id)
         case .tap(let t):
             TapInspector(time: t)
         case .audio(let id):

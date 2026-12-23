@@ -242,6 +242,82 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(try picture(true), try picture(false))
     }
 
+    func testTypingHasABarThatMovesAndSetsItsSpeed() async throws {
+        let model = try await project(20)
+        model.style.deviceSize = .laptopOled
+        model.style.hand = Hands.Skin.medium.rawValue
+        model.typing = [TypedText(text: "Hello there", start: 2)]
+        let id = model.typing[0].id
+        func bar() throws -> TimelineEvent {
+            try XCTUnwrap(EventTrack.events(model, preview: model.preview).first { $0.kind == .typing })
+        }
+        let first = try bar()
+        XCTAssertEqual(first.label, "Hello there")
+        XCTAssertEqual(first.start, 2, accuracy: 1e-6)
+        XCTAssertEqual(first.end, model.typing[0].end + TypedText.settle, accuracy: 1e-6)
+        let long = first.end - first.start
+        // Moved: later, as fast.
+        EventTrack.setSpan(first, start: 5, end: 5 + long, model: model, preview: model.preview)
+        XCTAssertEqual(model.typing[0].start, 5, accuracy: 1e-6)
+        XCTAssertEqual(model.typing[0].rate, TypedText.defaultRate, accuracy: 1e-6)
+        // Drawn out: slower, and it fills the bar.
+        EventTrack.setSpan(try bar(), start: 5, end: 5 + long * 1.8, model: model, preview: model.preview)
+        XCTAssertLessThan(model.typing[0].rate, TypedText.defaultRate)
+        XCTAssertEqual(try bar().end, 5 + long * 1.8, accuracy: 1e-3)
+        // Further than a hand types: it stays.
+        let rate = model.typing[0].rate
+        EventTrack.setSpan(try bar(), start: 5, end: 5 + long * 12, model: model, preview: model.preview)
+        XCTAssertEqual(model.typing[0].rate, rate)
+        XCTAssertEqual(model.typing[0].start, 5, accuracy: 1e-6)
+        // What was typed in a recording stays where it was.
+        model.typing.append(TypedText(recorded: [Keystroke(t: 12, keys: "⌘K")]))
+        let recorded = try XCTUnwrap(EventTrack.events(model, preview: model.preview).last { $0.kind == .typing })
+        XCTAssertFalse(recorded.movable)
+        EventTrack.setSpan(recorded, start: 1, end: 2, model: model, preview: model.preview)
+        XCTAssertEqual(model.typing[1].start, 12)
+        model.select(.typing(id))
+        XCTAssertEqual(model.lane(of: .typing(id)), .hand)
+        model.deleteSelection()
+        XCTAssertEqual(model.typing.count, 1)
+        XCTAssertNil(model.selection)
+        // No bar on a phone, where nothing is typed.
+        model.style.deviceSize = .pro
+        XCTAssertFalse(EventTrack.events(model, preview: model.preview).contains { $0.kind == .typing })
+    }
+
+    func testASavedTemplateBringsItsMusic() async throws {
+        let song = FileManager.default.temporaryDirectory.appendingPathComponent("song-\(UUID().uuidString).m4a")
+        try Data("song".utf8).write(to: song)
+        defer { try? FileManager.default.removeItem(at: song) }
+        let model = try await project(8)
+        var clip = AudioClip(url: song)
+        (clip.duration, clip.fadeOut) = (8, 1)
+        model.audio.clips = [clip, AudioClip(url: song, lane: .voice)]
+        let made = try await model.saveTemplate(named: "Scored")
+        let saved = try XCTUnwrap(made)
+        let kept = try XCTUnwrap(saved.music?.first)
+        XCTAssertEqual(saved.music?.count, 1)
+        XCTAssertNotEqual(kept.url, song)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.url.path))
+        // A longer video: the music goes to its end.
+        let other = try await project(20)
+        other.apply(saved)
+        XCTAssertEqual(other.audio.clips.map(\.lane), [.music])
+        XCTAssertEqual(other.audio.clips[0].duration ?? 0, 20, accuracy: 0.01)
+        XCTAssertEqual(other.audio.clips[0].fadeOut, 1)
+        // Its own music stays.
+        other.audio.clips[0].url = song
+        other.apply(saved)
+        XCTAssertEqual(other.audio.clips.map(\.url), [song])
+        // Sent to someone, it takes the music along.
+        let there = try PackedTemplate(saved).unpack()
+        XCTAssertEqual(try Data(contentsOf: XCTUnwrap(there.music?.first).url), Data("song".utf8))
+        // One saved before music was kept still opens.
+        var old = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(saved)) as? [String: Any])
+        old["music"] = nil
+        XCTAssertNil(try JSONDecoder().decode(SavedTemplate.self, from: JSONSerialization.data(withJSONObject: old)).music)
+    }
+
     func testASavedTemplatesHandGoesWithIt() async throws {
         let model = try await project(8)
         func use(_ name: String) throws { model.apply(try XCTUnwrap(Template.all.first { $0.name == name })) }

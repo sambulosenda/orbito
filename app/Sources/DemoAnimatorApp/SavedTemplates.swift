@@ -40,6 +40,18 @@ struct SavedTemplate: Codable, Identifiable, Equatable {
     var primaryPlacement: PrimaryPlacement
     /// The other devices, in order. Whose recordings they showed isn't kept.
     var devices: [DeviceTrack]
+    /// Its music (none in templates saved before it was kept).
+    var music: [AudioClip]? = nil
+
+    /// The music in a video of `new` seconds.
+    func music(length new: Double) -> [AudioClip] {
+        (music ?? []).map { clip in
+            var c = clip
+            c.id = UUID()
+            if let d = clip.duration { (c.start, c.duration) = fitted(clip.start, d, to: new) } else { c.start = Self.fit(clip.start, from: length, to: new) }
+            return c
+        }
+    }
 
     // MARK: Fitting it to another recording
 
@@ -138,6 +150,12 @@ struct SavedTemplate: Codable, Identifiable, Equatable {
             var t = title
             t.image = change(image)
             return t.image == nil ? nil : t
+        }
+        music = music?.compactMap { clip in
+            guard let url = change(clip.url) else { return nil }
+            var c = clip
+            c.url = url
+            return c
         }
         if let path = screenChrome?.screenBackdropImage { screenChrome?.screenBackdropImage = change(URL(fileURLWithPath: path))?.path }
         // Device models and scenes are named, never paths: a name that leads elsewhere isn't one.
@@ -276,7 +294,8 @@ extension AppModel {
                 var t = track
                 (t.url, t.name) = (URL(fileURLWithPath: "/"), "")
                 return t
-            })
+            },
+            music: audio.clips.filter { $0.lane == .music })
     }
 
     /// Saves the project's whole scene under a name you type (or `given`), with a picture of the
@@ -284,7 +303,7 @@ extension AppModel {
     @discardableResult
     func saveTemplate(named given: String? = nil) async throws -> SavedTemplate? {
         guard let footage, let name = given ?? askName(title: "Save Template",
-            message: "Name this scene to use it on any recording: its device, light, background, camera, titles, cards and ending.",
+            message: "Name this scene to use it on any recording: its device, light, background, camera, titles, cards, music and ending.",
             suggestion: "My Template \(savedTemplates.count + 1)") else { return nil }
         let made = template(named: name)
         let wide = aspect.isWide(custom: customSize), at = preview.time - preview.trimStart
@@ -309,7 +328,8 @@ extension AppModel {
     }
 
     /// Puts a saved scene on this recording, in one undo step. The recording, its cuts, taps,
-    /// captions' words and sound stay, and the words already in titles and on cards.
+    /// captions' words and sound stay, and the words already in titles and on cards. Its music
+    /// comes too, unless the project has some.
     func apply(_ saved: SavedTemplate) {
         checkpoint()
         endTemplatePreview()
@@ -363,6 +383,7 @@ extension AppModel {
             edits = e.isIdentity(sourceDuration: sourceDuration) ? nil : e
             preview.setEdits(edits)
         }
+        if !audio.clips.contains(where: { $0.lane == .music }), !isLocked(.music) { audio.clips += saved.music(length: length) }
         if saved.directed, applyDirector() { selectedShot = nil }
     }
 

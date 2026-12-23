@@ -2,7 +2,7 @@ import AnimatorKit
 import SwiftUI
 
 enum EventKind {
-    case title, callout, caption, camera, device, rotation, fold, hand, blur
+    case title, callout, caption, camera, device, rotation, fold, hand, typing, blur
 
     /// The kind's hue. Bars are only tinted with it (a wash and an edge), so the video stays the
     /// brightest thing on the timeline; names are in the text colour.
@@ -15,13 +15,13 @@ enum EventKind {
         case .device: return Color(red: 0.20, green: 0.72, blue: 0.66)
         case .rotation: return Color(red: 0.93, green: 0.40, blue: 0.64) // not Captions' orange
         case .fold: return Color(red: 0.46, green: 0.58, blue: 0.98)
-        case .hand: return Color(red: 0.92, green: 0.62, blue: 0.48)
+        case .hand, .typing: return Color(red: 0.92, green: 0.62, blue: 0.48)
         case .blur: return Color(red: 0.60, green: 0.60, blue: 0.64)
         }
     }
 
     /// Top to bottom on the timeline.
-    static let order: [EventKind] = [.title, .callout, .caption, .camera, .device, .rotation, .fold, .hand, .blur]
+    static let order: [EventKind] = [.title, .callout, .caption, .camera, .device, .rotation, .fold, .hand, .typing, .blur]
 
     var lane: String {
         switch self {
@@ -33,6 +33,7 @@ enum EventKind {
         case .rotation: return "Rotation"
         case .fold: return "Fold"
         case .hand: return "Hand"
+        case .typing: return "Typing"
         case .blur: return "Blur"
         }
     }
@@ -47,6 +48,7 @@ enum EventKind {
         case .rotation: return "rotate.right"
         case .fold: return "book.pages"
         case .hand: return "hand.raised.fill"
+        case .typing: return "keyboard"
         case .blur: return "eye.slash.fill"
         }
     }
@@ -138,6 +140,7 @@ struct EventTrack: View {
                                      start: m.at, end: m.at + m.duration, label: m.pose.title, symbol: m.pose.symbol))
         }
         if model.style.hand != 0, Hands.holds(model.style) { out += Self.handBars(model.hands, edits: model.edits, duration: preview.duration) }
+        if model.style.hand != 0, Hands.opensLid(model.style) { out += Self.typingBars(model.typing, edits: model.edits, duration: preview.duration) }
         out += blurBars(model.censors, edits: model.edits, duration: preview.duration)
         out.sort { $0.start < $1.start }
         // Each kind on its own rows (titles, camera, device, blurs), and a kind takes another row
@@ -198,6 +201,24 @@ struct EventTrack: View {
                 return TimelineEvent(id: "h\(clip.id.uuidString)-\(i)", kind: .hand, modelID: clip.id, start: start, end: end,
                                      label: "Hand", movable: spans.count == 1)
             }
+        }
+    }
+
+    /// A bar for each text the hands type. What was typed in a recording stays where it was, and
+    /// one a cut goes through can't be dragged.
+    static func typingBars(_ typing: [TypedText], edits: EditList?, duration: Double) -> [TimelineEvent] {
+        typing.compactMap { typed in
+            let keys = Typing.keys([typed], edits: edits)
+            guard let first = keys.first?.t, let last = keys.last?.t, first < duration else { return nil }
+            let from = typed.start, to = typed.end + TypedText.settle
+            let a = edits.map { $0.editedTime(ofSource: from) } ?? from, b = edits.map { $0.editedTime(ofSource: to) } ?? to
+            let whole = typed.recorded == nil && keys.count == typed.text.count
+            let words = typed.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Typing"
+            guard whole, let a, let b, b > a, b <= duration else {
+                return TimelineEvent(id: "y\(typed.id.uuidString)", kind: .typing, modelID: typed.id, start: first,
+                                     end: min(duration, last + TypedText.settle), label: words, movable: whole && a != nil)
+            }
+            return TimelineEvent(id: "y\(typed.id.uuidString)", kind: .typing, modelID: typed.id, start: a, end: b, label: words)
         }
     }
 
@@ -375,6 +396,7 @@ struct EventTrack: View {
         case .rotation: return .rotation(e.modelID)
         case .fold: return .fold(e.modelID)
         case .hand: return .hand(e.modelID)
+        case .typing: return .typing(e.modelID)
         case .blur: return .censor(e.modelID)
         }
     }
@@ -538,6 +560,12 @@ struct EventTrack: View {
             guard b - a >= HandClip.shortest else { return }
             model.hands[i].start = a
             model.hands[i].end = b
+        case .typing:
+            guard let i = model.typing.firstIndex(where: { $0.id == e.modelID }) else { return }
+            // In recording time, as the hand's. Drawn out or pushed in, it is typed slower or faster.
+            let a = model.edits?.sourceTime(at: s) ?? s
+            let b = model.edits?.sourceTime(at: en) ?? en
+            model.typing[i].span(from: a, to: b, resized: abs((en - s) - (e.end - e.start)) > 0.02)
         case .blur:
             guard let i = model.censors.firstIndex(where: { $0.id == e.modelID }) else { return }
             // Censors are kept in recording time; the bar is in edited time.
@@ -572,7 +600,7 @@ struct EventTrack: View {
         let n = isSelected(e) ? model.allSelected.count : selections(for: e).count
         // A turn or a callout isn't something the timeline's clipboard carries: no Copy or
         // Duplicate for it.
-        if e.kind != .rotation && e.kind != .fold && e.kind != .callout {
+        if e.kind != .rotation && e.kind != .fold && e.kind != .callout && e.kind != .typing {
             Button(n > 1 ? "Copy \(n) Items" : "Copy") { selectForMenu(e); model.copyTimelineSelection() }
             Button(n > 1 ? "Duplicate \(n) Items" : "Duplicate") { selectForMenu(e); model.duplicateTimelineSelection() }
         }
@@ -629,6 +657,8 @@ struct EventTrack: View {
             Button("Delete Fold Keyframe", role: .destructive) { model.removeFoldMarker(e.modelID) }
         case .hand:
             Button("Delete Hand Time", role: .destructive) { model.removeHand(e.modelID) }
+        case .typing:
+            Button("Delete Typing", role: .destructive) { model.removeTyping(e.modelID) }
         case .blur:
             if e.members.count <= 1 {
                 Button("Delete Blur", role: .destructive) { model.removeCensor(e.modelID) }
