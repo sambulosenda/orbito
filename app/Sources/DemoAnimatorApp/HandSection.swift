@@ -155,9 +155,9 @@ private struct TypingRows: View {
             HStack(spacing: 6) {
                 VStack(alignment: .leading, spacing: 6) {
                     if let keys = typed.recorded {
-                        Text("Typed in the recording: \(keys.count) \(keys.count == 1 ? "key" : "keys")")
+                        Text(keys.contains { $0.until != nil } ? "What's typed in the recording" : "The recording's shortcuts")
                             .font(.callout)
-                            .help("The hands press a key whenever one was pressed. Bezelcut keeps the moments of what's typed, never the letters: only shortcuts are the keys they were.")
+                            .help("The hands type for as long as something was typed. Bezelcut doesn't know what, or how many keys: only shortcuts are the keys they were.")
                     } else {
                         TextField("Text to type", text: Binding(get: { typed.text }, set: { v in change(typed.id) { $0.text = v } }), axis: .vertical)
                             .textFieldStyle(.roundedBorder)

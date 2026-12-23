@@ -1,22 +1,37 @@
 import Foundation
 
 /// A keyboard shortcut pressed while a Mac window was recorded: when (seconds of the recording)
-/// and its keys as they're shown ("⌘K", "⇧⌘P", "↩"). Or a key of typing: when, and no more (`keys` is
-/// empty), so that hands can type along.
+/// and its keys as they're shown ("⌘K", "⇧⌘P", "↩"). Or a stretch of typing, so that hands can type
+/// along: `keys` is empty, and all that's kept is about when it began and ended.
 public struct Keystroke: Equatable, Sendable, Codable {
     public var t: Double
     public var keys: String
+    /// Where a stretch of typing ends (nil: a shortcut).
+    public var until: Double?
 
-    public init(t: Double, keys: String) {
+    public init(t: Double, keys: String, until: Double? = nil) {
         self.t = t
         self.keys = keys
+        self.until = until
     }
 }
 
 /// Showing the shortcuts pressed in a Mac recording, as keycaps at the bottom of the video. Only
 /// shortcuts: a key with ⌘ or ⌃, or Return, Esc or Tab. What's typed (letters, words, a password)
-/// is never kept: only the moments, for hands on the keyboard.
+/// is never kept, nor how many keys it was or their times: a password's length, or a person's
+/// rhythm, could be read from those.
 public enum Keystrokes {
+    /// Notes that something was typed at `t`: a stretch of typing, to the half second, made longer
+    /// by what is typed within a second and a half of its end.
+    public static func noteTyping(at t: Double, in keys: inout [Keystroke]) {
+        let from = (t * 2).rounded(.down) / 2, to = from + 0.5
+        if let i = keys.lastIndex(where: { $0.until != nil }), let end = keys[i].until, t - end < 1.5 {
+            keys[i].until = max(end, to)
+        } else {
+            keys.append(Keystroke(t: from, keys: "", until: to))
+        }
+    }
+
     /// The keys of a press as a shortcut ("⌃⌥⇧⌘K", in the order the Mac shows them), or nil for a
     /// key that's typing. `characters` is the key's character without modifiers; `keyCode` the
     /// hardware key (for the keys without a character of their own).

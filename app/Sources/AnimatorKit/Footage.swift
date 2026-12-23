@@ -241,7 +241,7 @@ public struct FootageRemap {
         list.compactMap { typed in
             var n = typed
             if let keys = typed.recorded {
-                n.recorded = keys.compactMap { k in map(k.t).map { Keystroke(t: $0, keys: k.keys) } }.sorted { $0.t < $1.t }
+                n.recorded = keys.compactMap { k in map(k.t).map { t in Keystroke(t: t, keys: k.keys, until: k.until.map { t + ($0 - k.t) }) } }.sorted { $0.t < $1.t }
                 guard let first = n.recorded?.first else { return nil }
                 n.start = first.t
             } else {

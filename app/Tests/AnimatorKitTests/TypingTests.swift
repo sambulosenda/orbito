@@ -17,27 +17,42 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(TypedText(text: "a", start: -1, rate: 90).rate, TypedText.rates.upperBound)
     }
 
-    func testARecordingsShortcutsAreTheirKeysAndItsTypingOnlyMoments() {
-        let typed = TypedText(recorded: [Keystroke(t: 3, keys: "⇧⌘P"), Keystroke(t: 1, keys: ""), Keystroke(t: 1.2, keys: ""), Keystroke(t: 4, keys: "↩"), Keystroke(t: 5, keys: "F5")])
+    func testARecordingsShortcutsAreTheirKeysAndItsTypingOnlyAStretch() {
+        // Two passwords of different lengths, typed at different speeds, leave the same.
+        func kept(_ times: [Double]) -> [Keystroke] {
+            var keys: [Keystroke] = []
+            for t in times { Keystrokes.noteTyping(at: t, in: &keys) }
+            return keys
+        }
+        let slow = kept([1.1, 1.4, 2.2]), fast = kept([1.02, 1.1, 1.2, 1.3, 1.5, 1.7, 1.9, 2.0, 2.1, 2.4])
+        XCTAssertEqual(slow, [Keystroke(t: 1, keys: "", until: 2.5)])
+        XCTAssertEqual(slow, fast)
+        XCTAssertEqual(kept([1.1, 6.2]).map(\.t), [1, 6])
+
+        let typed = TypedText(recorded: slow + [Keystroke(t: 3, keys: "⇧⌘P"), Keystroke(t: 4, keys: "↩"), Keystroke(t: 5, keys: "F5")])
         XCTAssertEqual(typed.start, 1)
         let presses = typed.presses
-        XCTAssertEqual(presses.map(\.t), [1, 1.2, 3, 4])
-        XCTAssertEqual(presses[2], TypedKey(t: 3, key: "p", held: 9))
-        XCTAssertEqual(presses[3].key, "\n")
-        XCTAssertTrue(Keystrokes.titles([Keystroke(t: 1, keys: "")]).isEmpty, "no keycap for typing")
+        XCTAssertEqual(presses.filter { $0.t < 2.5 }.count, 10, accuracy: 3)
+        XCTAssertEqual(presses.suffix(2).map(\.t), [3, 4])
+        XCTAssertEqual(presses[presses.count - 2], TypedKey(t: 3, key: "p", held: 9))
+        XCTAssertEqual(presses.last?.key, "\n")
+        XCTAssertEqual(presses, typed.presses, "the same every time")
+        let long = TypedText(recorded: [Keystroke(t: 0, keys: "", until: 90)]).presses
+        XCTAssertGreaterThan(long.last?.t ?? 0, 89)
+        XCTAssertTrue(Keystrokes.titles(slow).isEmpty, "no keycap for typing")
         XCTAssertEqual(Typing.key("⌘", at: 0)?.held, 0)
     }
 
     func testCutsAndSpeedGoForTypingToo() throws {
         var edits = EditList(duration: 10)
         edits.cut(from: 1, to: 2)
-        let typed = TypedText(recorded: [0.5, 1.5, 3].map { Keystroke(t: $0, keys: "") })
+        let typed = TypedText(recorded: [0.5, 1.5, 3].map { Keystroke(t: $0, keys: "⌘S") })
         XCTAssertEqual(Typing.keys([typed], edits: edits).map(\.t), [0.5, 2])
         XCTAssertEqual(Typing.keys([typed], edits: nil).count, 3)
     }
 
     func testTypingAndTouchingTheScreenAreSaved() throws {
-        let typed = [TypedText(text: "Hi\n", start: 1.5), TypedText(recorded: [Keystroke(t: 2, keys: "⌘S")])]
+        let typed = [TypedText(text: "Hi\n", start: 1.5), TypedText(recorded: [Keystroke(t: 2, keys: "⌘S"), Keystroke(t: 4, keys: "", until: 5.5)])]
         XCTAssertEqual(try JSONDecoder().decode([TypedText].self, from: JSONEncoder().encode(typed)), typed)
         var style = defaultStyle
         XCTAssertFalse(style.handTouchScreen)

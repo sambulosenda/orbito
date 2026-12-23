@@ -472,6 +472,8 @@ struct RecordingSourceItems: View {
     var devicesOnly = false
     /// Mac windows: shortcuts pressed are shown as keycaps (MacWindowRecording.recordsShortcuts).
     @AppStorage("recordKeyboardShortcuts") private var shortcuts = false
+    /// And when something was typed, for hands to type along (MacWindowRecording.recordsTyping).
+    @AppStorage("recordTypingTimes") private var typing = false
 
     var body: some View {
         let simulators = sources.filter { if case .simulator = $0 { true } else { false } }
@@ -499,15 +501,22 @@ struct RecordingSourceItems: View {
             }
             if MacWindowRecorder.allowed {
                 // Seeing keys pressed in another app takes Accessibility: asked for when turned on.
-                Toggle("Show Keyboard Shortcuts", isOn: Binding(get: { shortcuts }, set: { on in
-                    shortcuts = on
-                    if on, !AXIsProcessTrusted() {
-                        _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
-                    }
-                }))
+                Toggle("Show Keyboard Shortcuts", isOn: seeingKeys($shortcuts))
                 .help("Shows the shortcuts pressed in a recorded Mac window (⌘K, ↩) as keycaps. Never what's typed.")
+                Toggle("Let Hands Type Along", isOn: seeingKeys($typing))
+                    .help("Notes when something is typed in a recorded Mac window, to the half second, so hands on a 3D laptop can type along. Never what, or how many keys, and nothing in a password field.")
             }
         } }
+    }
+
+    /// A setting that needs the keys pressed in other apps, which takes Accessibility.
+    private func seeingKeys(_ setting: Binding<Bool>) -> Binding<Bool> {
+        Binding(get: { setting.wrappedValue }, set: { on in
+            setting.wrappedValue = on
+            if on, !AXIsProcessTrusted() {
+                _ = AXIsProcessTrustedWithOptions([kAXTrustedCheckOptionPrompt.takeUnretainedValue(): true] as CFDictionary)
+            }
+        })
     }
 }
 

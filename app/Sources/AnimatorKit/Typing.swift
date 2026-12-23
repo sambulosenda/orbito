@@ -2,15 +2,16 @@ import AnimatorBindings
 import Foundation
 
 /// Something the hands type on a laptop's keyboard (`Style.hand` on a 3D laptop): written text,
-/// from `start` at `rate` keys a second; or the keys of a Mac recording, at the times they were
-/// pressed. Times are recording seconds, like touches.
+/// from `start` at `rate` keys a second; or along with a Mac recording: its shortcuts when they were
+/// pressed, and keys of our own for as long as something was typed. Times are recording seconds,
+/// like touches.
 public struct TypedText: Identifiable, Equatable, Sendable, Codable {
     public var id = UUID()
     public var text: String
     public var start: Double
     /// Keys a second.
     public var rate: Double
-    /// The presses of a recording, in place of `text`: which key is known for shortcuts only.
+    /// A recording's shortcuts and stretches of typing, in place of `text`.
     public var recorded: [Keystroke]?
 
     public static let defaultRate = 7.0
@@ -31,12 +32,24 @@ public struct TypedText: Identifiable, Equatable, Sendable, Codable {
     /// sentence is thought about before it is begun.
     public var presses: [TypedKey] {
         if let recorded {
-            // (what was typed isn't kept, only that a key was: letters as they come in English)
-            let letters = Array("the hands can type it all on time and so in turn ")
-            return recorded.enumerated().compactMap { i, k in
-                k.keys.isEmpty ? TypedKey(t: k.t, key: String(letters[i % letters.count]), held: 0) : Typing.key(k.keys, at: k.t)
-            }
+            let shortcuts = recorded.compactMap { Typing.key($0.keys, at: $0.t) }
+            // What was typed isn't known, nor how many keys: letters as they come in English.
+            let letters = String(repeating: "the hands can type it all on time and so in turn ", count: 4)
+            let typed = recorded.flatMap { k in
+                var keys: [TypedKey] = [], from = k.t
+                while let until = k.until, let last = Self.spell(letters, from: from, rate: Self.defaultRate).last {
+                    keys += Self.spell(letters, from: from, rate: Self.defaultRate).filter { $0.t < until }
+                    guard last.t < until else { break }
+                    from = last.t + 0.2
+                }
+                return keys
+            }.filter { k in !shortcuts.contains { abs($0.t - k.t) < 0.2 } }
+            return (shortcuts + typed).sorted { $0.t < $1.t }
         }
+        return Self.spell(text, from: start, rate: rate)
+    }
+
+    private static func spell(_ text: String, from start: Double, rate: Double) -> [TypedKey] {
         var t = start
         var before: Character = "a"
         return text.enumerated().map { i, c in

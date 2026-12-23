@@ -510,7 +510,7 @@ let guideSections: [(title: String, body: String)] = [
       then goes on to the trackpad: its finger follows the recording's pointer and presses at
       the clicks, and two fingers push what's scrolled (`hand_trackpad` false: the lid only).
       `hand_types` ([{text, start, speed}]) has both hands type on its keys, with the text as it
-      appears on the screen (a Mac window recording brings its own typing); `hand_touch_screen`
+      appears on the screen (a Mac window recorded with Let Hands Type Along on brings its own); `hand_touch_screen`
       true has the finger touch the screen in place of the trackpad. The
       directed camera then keeps the whole laptop in every shot, from over the deck (not with
       Front On, nor a storyboard: its shots stay as you framed them); with a camera of your own keep it 15-35 degrees down (from straight ahead the arm hides the

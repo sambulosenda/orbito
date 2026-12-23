@@ -1382,7 +1382,7 @@ extension AgentBridge {
             if st.handTouchScreen { r["hand_touch_screen"] = true }
             if !model.typing.isEmpty {
                 r["hand_types"] = model.typing.map { typed -> [String: Any] in
-                    if let keys = typed.recorded { return ["recorded_keys": keys.count, "start": r3(Float(typed.start)), "end": r3(Float(typed.end))] }
+                    if let keys = typed.recorded { return ["recorded": keys.contains { $0.until != nil } ? "typing" : "shortcuts", "start": r3(Float(typed.start)), "end": r3(Float(typed.end))] }
                     return ["text": typed.text, "start": r3(Float(typed.start)), "end": r3(Float(typed.end)), "speed": r3(Float(typed.rate))]
                 }
             }

@@ -350,7 +350,7 @@ extension AppModel {
         if !keys.isEmpty {
             // Keycaps are titles, in the edited video's time.
             let t0 = preview.trimStart
-            let moved = keys.map { Keystroke(t: $0.t + start, keys: $0.keys) }
+            let moved = keys.map { Keystroke(t: $0.t + start, keys: $0.keys, until: $0.until.map { $0 + start }) }
             typing.append(TypedText(recorded: moved))
             titles += Keystrokes.titles(moved).map { title in
                 var t = title
