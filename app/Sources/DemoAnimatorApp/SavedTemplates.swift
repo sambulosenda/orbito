@@ -139,10 +139,12 @@ struct SavedTemplate: Codable, Identifiable, Equatable {
             t.image = change(image)
             return t.image == nil ? nil : t
         }
-        // (A device model is a file's path, or the name of one of Bezelcut's own.)
-        func model(_ path: String) -> String { path.hasPrefix("/") ? change(URL(fileURLWithPath: path))?.path ?? "" : path }
+        if let path = screenChrome?.screenBackdropImage { screenChrome?.screenBackdropImage = change(URL(fileURLWithPath: path))?.path }
+        // Device models and scenes are named, never paths: a name that leads elsewhere isn't one.
+        func model(_ id: String) -> String { id.contains("/") || id.contains("..") ? "" : id }
         style.deviceModel = model(style.deviceModel)
         for i in devices.indices { devices[i].deviceModel = model(devices[i].deviceModel) }
+        if scene?.id.contains("..") == true { scene = nil }
     }
 }
 

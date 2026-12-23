@@ -126,6 +126,8 @@ final class TemplateTests: XCTestCase {
     func testATemplateSentHasItsFilesInItAndReadsNoOthers() async throws {
         let from = try await project(8)
         (from.backgroundImage, from.backgroundMode) = (try picture("backdrop", 64, 64), .image)
+        from.screenChrome.menuBar = true
+        from.screenChrome.screenBackdropImage = try picture("desktop", 64, 40).path
         let made = try await from.saveTemplate(named: "Mine")
         let saved = try XCTUnwrap(made)
         let sent = try JSONEncoder().encode(PackedTemplate(saved))
@@ -135,13 +137,18 @@ final class TemplateTests: XCTestCase {
         XCTAssertNotEqual(got.id, saved.id)
         XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(got.backgroundImage).path))
         XCTAssertTrue(FileManager.default.fileExists(atPath: TemplateStore.picture(of: got.id).path))
+        XCTAssertTrue(try XCTUnwrap(got.screenChrome?.screenBackdropImage).hasPrefix(TemplateStore.folder(of: got.id).path))
 
         var sly = try JSONDecoder().decode(PackedTemplate.self, from: sent)
         sly.template.backgroundImage = URL(fileURLWithPath: "/etc/hosts")
-        sly.template.style.deviceModel = "/etc/hosts"
+        sly.template.style.deviceModel = "../../etc/hosts"
+        sly.template.screenChrome?.screenBackdropImage = "/etc/hosts"
+        sly.template.scene = SceneChoice(id: "../..")
         let safe = try sly.unpack()
         XCTAssertNil(safe.backgroundImage)
         XCTAssertEqual(safe.style.deviceModel, "")
+        XCTAssertNil(safe.screenChrome?.screenBackdropImage)
+        XCTAssertNil(safe.scene)
     }
 
     func testBuiltInTemplatesWithACameraFillTheVideo() {

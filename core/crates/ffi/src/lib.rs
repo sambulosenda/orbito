@@ -2593,6 +2593,11 @@ fn device_model(id: &str, band: WatchBand) -> Option<Arc<engine::model::DeviceMo
             eprintln!("[device-model] no folder set; can't load {id}");
             None
         }
+        // (an id is a name in that folder: a project or template from elsewhere can't lead out of it)
+        Some(_) if id.contains('/') || id.contains("..") => {
+            eprintln!("[device-model] not a model's name: {id}");
+            None
+        }
         Some(dir) => {
             let path = dir.join(format!("{id}.glb"));
             match engine::model::DeviceModel::load(&path) {
