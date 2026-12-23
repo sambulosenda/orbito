@@ -725,7 +725,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_both", "hand_times"].contains(where: { args[$0] != nil }) {
+        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_both", "hand_times", "hand_touch_screen", "hand_types"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -743,6 +743,14 @@ extension AgentBridge {
                 taps = t
             }
             let hold = args["hand_hold"] as? Bool, both = args["hand_both"] as? Bool
+            let touch = args["hand_touch_screen"] as? Bool
+            // What the hands type; an empty list: nothing (what the recording had typed too).
+            let types = try (args["hand_types"] as? [Any])?.map { item -> TypedText in
+                guard let o = item as? [String: Any], let text = o["text"] as? String, !text.isEmpty, text.count <= 2000 else {
+                    throw Refusal("BAD_REQUEST", "hand_types is a list of {text, start, speed}: text to type, the recording's second it starts at, and keys a second")
+                }
+                return TypedText(text: text, start: Self.number(o["start"]) ?? 0, rate: Self.number(o["speed"]) ?? TypedText.defaultRate)
+            }
             // Against the device this call leaves it with, once everything is changed: what a
             // refusal undoes.
             let gives = skin.map { $0 != 0 } ?? false
@@ -752,6 +760,9 @@ extension AgentBridge {
                 }
                 if hold == false, !Hands.canOnlyPoint(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
+                }
+                if touch == true || types?.isEmpty == false, !Hands.opensLid(model.style) {
+                    throw Refusal("BAD_REQUEST", "hand_touch_screen and hand_types are for a hand on a 3D laptop.")
                 }
                 if both == true, !Hands.canBeInBoth(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_both (two hands) is for a 3D iPhone Duo.")
@@ -776,7 +787,8 @@ extension AgentBridge {
             handChange = {
                 if let left { model.style.handLeft = left }
                 if Hands.opensLid(model.style) {
-                    model.setLaptopHand(skin ?? model.style.hand, trackpad: second)
+                    model.setLaptopHand(skin ?? model.style.hand, trackpad: second, touch: touch ?? (second == true ? false : nil))
+                    if let types { model.setTyping(types) }
                 } else {
                     if let second { model.style.handPointer = second }
                     if let skin { model.style.hand = skin }
@@ -1366,7 +1378,14 @@ extension AgentBridge {
         } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
             r["hand"] = skin.title.lowercased()
             r["hand_left"] = st.handLeft
-            r["hand_trackpad"] = st.handPointer
+            r["hand_trackpad"] = st.handPointer && !st.handTouchScreen
+            if st.handTouchScreen { r["hand_touch_screen"] = true }
+            if !model.typing.isEmpty {
+                r["hand_types"] = model.typing.map { typed -> [String: Any] in
+                    if let keys = typed.recorded { return ["recorded_keys": keys.count, "start": r3(Float(typed.start)), "end": r3(Float(typed.end))] }
+                    return ["text": typed.text, "start": r3(Float(typed.start)), "end": r3(Float(typed.end)), "speed": r3(Float(typed.rate))]
+                }
+            }
         }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         r["screen_sharpen"] = r3(st.screenSharpen)

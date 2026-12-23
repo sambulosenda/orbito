@@ -401,10 +401,10 @@ extension AppModel {
         let had = shots
         shots.removeAll { !$0.isDevice }
         var (beats, wide) = plan.map(plannedBeats) ?? (directorBeats(spacing: 1.4), [])
-        // A hand on the laptop's trackpad is off the picture in a close-up of the screen, just as
+        // A hand on the laptop's trackpad or keys is off the picture in a close-up of the screen, just as
         // it clicks: every shot has the whole laptop instead, from over the deck, a little closer
         // for each click. (A storyboard's shots are framed as its author asked.)
-        let onPad = plan == nil && handIsOnTrackpad && motion != .frontOn
+        let onPad = plan == nil && handIsOnDeck && motion != .frontOn
         if onPad { wide = Set(beats.indices) }
         let looksDown = style.cameraPitchDeg >= Hands.leastPitch
         guard !beats.isEmpty else {

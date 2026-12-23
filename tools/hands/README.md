@@ -116,6 +116,14 @@ The hand that holds a device in Orbito (`core/crates/engine/src/hand.rs`) is bui
   no pointer path it goes from click to click. Its joints are listed as `lid.txt`'s are, in the
   same order, so the hand that opened the lid can turn into this one.
 
+- `keyboard.py` poses the right hand on a laptop's keys (`keyboard.txt`; the left is its mirror
+  image): fingertips on J K L ; and the thumb over the space bar. Its other poses are the reaches
+  for the rows ahead and behind, the index's three reaches to the side (H, Y, N) with the thumb
+  tucked in, the fingers raised, the thumb down, and the hand at ease. `type_hand.rs` moves the
+  hand the rest of the way, so that each finger is on its key to the millimetre; `SLOPE`, `ROLL`,
+  `YAW`, `OUT`, `IN` and `ASIDE` are in both files and have to agree. `fixed` in the file has the
+  hand placed by its palm, not its index fingertip. Not named `typing.py`: Python has its own.
+
 - `clay.py` renders the hand in grey clay, at rest or holding its device as a grip says, to
   judge its shape with no skin to flatter it:
 

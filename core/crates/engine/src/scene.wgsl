@@ -66,8 +66,8 @@ struct Globals {
     screen_fx: vec4<f32>,     // close-up sharpen (0..1), chrome active (0/1), fade composite opacity (0..1), unused
     hand_limbs: array<vec4<f32>, 8>, // the shadows of the hands that hold it: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
     hand_widths: array<vec4<f32>, 2>, // and each one's half width (0: none)
-    limb_a: array<vec4<f32>, 40>, // the hands' bones in the device's space: from xyz, w thick
-    limb_b: array<vec4<f32>, 40>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
+    limb_a: array<vec4<f32>, 48>, // the hands' bones in the device's space: from xyz, w thick
+    limb_b: array<vec4<f32>, 48>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
     limb_n: vec4<f32>,       // how many (x)
     hand_units: vec4<f32>,   // a hand: device units to a metre, metres to a unit of its UVs, the holding hand's reach past the device, unused
     half_a: mat4x4<f32>,     // a Duo in a hand: the device's space to the right half's own (its middle, x from the hinge, z out of the inner screen)

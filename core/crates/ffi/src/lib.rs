@@ -179,6 +179,9 @@ pub struct Style {
     /// An iPhone Duo that lies open is in two hands, one on each half. (Shut it is in one.)
     #[uniffi(default = false)]
     pub hand_both: bool,
+    /// A laptop's hand touches its screen, for each touch, in place of working the trackpad.
+    #[uniffi(default = false)]
+    pub hand_touch_screen: bool,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -832,6 +835,18 @@ pub struct ScreenHighlight {
 pub struct HandSpan {
     pub start: f64,
     pub end: f64,
+}
+
+/// A key the hands press on a laptop's keyboard (the same clock as touches).
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TypedKey {
+    pub t: f64,
+    /// What it types: one character ("\n" return, "\t" tab, "\u{8}" delete, "\u{1b}" esc, and
+    /// ← → ↑ ↓). One that no key types is left out.
+    pub key: String,
+    /// What is held with it: 1 command, 2 control, 4 option, 8 shift, added up.
+    #[uniffi(default = 0)]
+    pub held: u8,
 }
 
 /// A rectangle blurred out between two video times (the same clock as touches).
@@ -1607,6 +1622,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 hand_thumb: true,
                 hand_hold: true,
                 hand_both: false,
+                hand_touch_screen: false,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -1794,6 +1810,12 @@ impl FrameRenderer {
     /// Replaces the times the hands are in the picture for; with none they are there throughout.
     pub fn set_hand_spans(&self, spans: Vec<HandSpan>) {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_hand_spans(spans.into_iter().map(|s| [s.start, s.end]).collect());
+    }
+
+    /// Replaces what the hands type on a laptop's keyboard, with the style's hand.
+    pub fn set_typing(&self, keys: Vec<TypedKey>) {
+        let keys: Vec<_> = keys.iter().filter_map(|k| Some(engine::type_hand::TypedKey { t: k.t, key: k.key.chars().next()?, held: k.held })).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_typing(&keys);
     }
 
     /// Replaces the blurred-out regions.
@@ -2591,7 +2613,7 @@ static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
 /// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
 /// `hand_<skin>.png` for each skin (any of the pictures may be a JPEG), `grip.txt` and one more
 /// `grip_<phone>.txt` for each other phone, `side*.txt` for those on their sides, `tablet_*.txt`,
-/// `duo*.txt`, `lid.txt`, `trackpad.txt` and `pointer.txt`. Set once at launch; without it no style shows a hand.
+/// `duo*.txt`, `lid.txt`, `trackpad.txt`, `keyboard.txt` and `pointer.txt`. Set once at launch; without it no style shows a hand.
 #[uniffi::export]
 pub fn set_hand_folder(path: String) {
     *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
@@ -2614,6 +2636,7 @@ struct HandConfig {
     /// The holding hand's thumb presses the touches it can reach.
     thumb: bool,
     /// No hand holds the device: the pointing one (then the left if `left`) presses every touch.
+    /// A laptop's touches the screen.
     points: bool,
     /// Two hands hold an open Duo.
     both: bool,
@@ -2623,6 +2646,8 @@ struct HandConfig {
 const LID: &str = "lid.txt";
 /// And of the same hand on its trackpad.
 const TRACKPAD: &str = "trackpad.txt";
+/// And of either hand on its keyboard.
+const KEYBOARD: &str = "keyboard.txt";
 
 /// The hand a style asks for: only round a 3D phone or tablet, or to open a laptop and use it. `aspect` is the screen's: a phone
 /// turned on its side and a tablet are held by their side edge.
@@ -2646,7 +2671,7 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     }
     if matches!(style.device_size, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled) {
         // Nothing to hold: the hand opens the lid, and is on the trackpad while the pointer moves.
-        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false, points: false, both: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer && !style.hand_touch_screen, thumb: false, points: style.hand_touch_screen, both: false });
     }
     let (upright, sideways) = match style.device_size {
         DeviceSize::Pro => ("grip.txt", "side.txt"),
@@ -2696,6 +2721,9 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
             thumb: false,
             pointer: Some((read(LID)?, c.left)),
             trackpad: if c.pointer { Some(read(TRACKPAD)?) } else { None },
+            // (a folder of before there was typing has none)
+            keyboard: read(KEYBOARD).ok(),
+            touch: if c.points { Some(read("pointer.txt")?) } else { None },
             device_height: 0.212,
             skin_rgba: &skin.0,
             detail_rgba: &assets.detail.0,
@@ -2716,6 +2744,8 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
         thumb: c.thumb,
         pointer,
         trackpad: None,
+        keyboard: None,
+        touch: None,
         device_height,
         skin_rgba: &skin.0,
         detail_rgba: &assets.detail.0,

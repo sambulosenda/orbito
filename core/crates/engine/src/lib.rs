@@ -16,6 +16,7 @@ pub mod laptop_model;
 pub mod lights;
 mod lid_hand;
 mod pad_hand;
+pub mod type_hand;
 pub mod measured;
 pub mod phone_model;
 mod galaxy_model;
@@ -192,6 +193,10 @@ pub struct HandSetup<'a> {
     pub pointer: Option<(hand::Pointer, bool)>,
     /// A laptop's: the same hand on its trackpad, following the recording's pointer.
     pub trackpad: Option<hand::Pointer>,
+    /// And on its keyboard, where both hands type (`Engine::set_typing`).
+    pub keyboard: Option<hand::Pointer>,
+    /// Or it touches the laptop's screen, for each of the touches: not the trackpad then.
+    pub touch: Option<hand::Pointer>,
     /// The device's real height in metres: the pointing hand is sized to it.
     pub device_height: f32,
     /// The skin's colour: sRGB pixels, rows from the top, four bytes each.
@@ -247,8 +252,14 @@ struct GpuPointer {
     pose: hand::Pointer,
     /// How it is on a laptop's trackpad.
     pad: Option<hand::Pointer>,
+    /// And on its keyboard.
+    keys: Option<hand::Pointer>,
+    /// How it touches a laptop's screen, as `own` and `limbs`.
+    touch: Option<(Vec<mesh::Vertex>, Vec<hand::Limb>)>,
     /// Where it was last drawn (rounded), and the mesh there; none while it is out of the picture.
     mesh: std::sync::Mutex<(Option<Vec<i32>>, Option<GpuMesh>)>,
+    /// The same for the other hand, that types with it.
+    other: std::sync::Mutex<(Option<Vec<i32>>, Option<GpuMesh>)>,
 }
 
 /// How far past the device a hand's shadow limbs go, in the device's units.
@@ -257,7 +268,7 @@ fn shadow_reach(limbs: &[[f32; 4]; 8], widths: &[[f32; 4]; 2]) -> f32 {
 }
 
 /// The most finger bones that cast shadows (see `Globals::limb_a`).
-const MAX_LIMBS: usize = 40;
+const MAX_LIMBS: usize = 48;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
@@ -361,6 +372,8 @@ pub struct Engine {
     /// hand on a laptop's trackpad does for all that.
     scroll: Option<TouchTrack>,
     pad_plan: pad_hand::Plan,
+    /// What the hands type on a laptop.
+    typing: type_hand::Plan,
     /// Added to output time to get input-video time (the trim start).
     touch_offset: f64,
     /// Radius of recorded touch indicators, in screen heights (for hiding them).
@@ -1279,6 +1292,7 @@ impl Engine {
             pointer_height: 0.0,
             scroll: None,
             pad_plan: Default::default(),
+            typing: Default::default(),
             touch_offset: 0.0,
             indicator_radius: 0.03,
             dims,
@@ -1708,8 +1722,39 @@ impl Engine {
         hand::Held { shift: duo::fingers_round(self.duo_screens(t).0.fold_deg), away: hand::away(&spans, at), loose: hand::easing(&spans, &self.touches, at), ..hand::Held::REST }
     }
 
-    /// The hand of a laptop at `t`, while it is in the picture: it opens the lid, and works the
-    /// trackpad.
+    /// The hands of a laptop at `t`, while they are in the picture: the one that opens the lid and
+    /// works the trackpad, and the other, that only types with it.
+    fn laptop_hands(&self, t: f64) -> [Option<pad_hand::LaptopHand>; 2] {
+        let hand = |t: f64| self.laptop_hand(t);
+        let Some((h, base)) = self.hand.as_ref().zip(self.dims.base) else { return [None; 2] };
+        let Some(p) = h.pointer.as_ref().filter(|p| p.keys.is_some() && !self.typing.is_empty()) else { return [hand(t), None] };
+        let from = self.cfg.style.motion_delay.max(0.0) as f64;
+        let spans = type_hand::spans(&self.typing, self.touch_offset, from, |t| self.lid_open(&base, t) * base.rest_deg());
+        type_hand::Keyboard { dims: &self.dims, base: &base, unit: h.units[0] }.hands(&self.typing, &spans, self.touch_offset, t, p.left, hand)
+    }
+
+    /// The hand that touches a laptop's screen at `t`: its pose, and its own space to the device's.
+    fn screen_hand(&self, t: f64) -> Option<(hand::PointerPose, Mat4)> {
+        let (h, base) = (self.hand.as_ref()?, self.dims.base?);
+        let p = h.pointer.as_ref().filter(|p| p.touch.is_some())?;
+        let st = &self.cfg.style;
+        let angle = |t: f64| self.lid_open(&base, t) * base.rest_deg();
+        let typing = if p.keys.is_some() { type_hand::spans(&self.typing, self.touch_offset, st.motion_delay.max(0.0) as f64, angle) } else { Vec::new() };
+        // It is one hand: not while it types or is on the lid, nor with the lid hardly open.
+        let free = |from: f64, to: f64| {
+            typing.iter().all(|s| to < s[0] - type_hand::COME || from > s[1] + type_hand::COME)
+                && (0..=8).map(|i| from + (to - from) * i as f64 / 8.0).all(|t| angle(t) >= pad_hand::CLEAR && self.laptop_hand(t).is_none())
+        };
+        let touches: Vec<_> = self.touches.iter().filter(|tr| {
+            let (from, to) = (tr.begin() - self.touch_offset, tr.end() - self.touch_offset);
+            // (a look at those that could matter now is enough)
+            (from - t).abs().min((to - t).abs()) < 6.0 && free(from - hand::POINT_IN, to + hand::POINT_OUT)
+        }).cloned().collect();
+        let pose = hand::pointer_playing(None, &touches, t + self.touch_offset, self.cfg.screen_aspect)?;
+        Some((pose, hand::laptop_placement(&p.touch.as_ref()?.0, pose, self.dims.screen_half(), self.dims.screen_z, h.units[0], p.left, &base)))
+    }
+
+    /// What the first of them does when it isn't typing.
     fn laptop_hand(&self, t: f64) -> Option<pad_hand::LaptopHand> {
         let (h, base) = (self.hand.as_ref()?, self.dims.base?);
         let p = h.pointer.as_ref()?;
@@ -1758,9 +1803,15 @@ impl Engine {
         let Some(h) = &self.hand else { return Vec::new() };
         let (thumb, pointing) = self.hand_poses(t);
         let mut limbs = Vec::new();
-        if let Some((p, o, base)) = h.pointer.as_ref().and_then(|p| Some((p, self.laptop_hand(t)?, self.dims.base?))) {
-            let place = o.arm.place(&base, h.units[0], p.left);
-            limbs.extend(h.model.pointing_limbs(&o.pose(&p.pose, p.pad.as_ref())).iter().map(|l| l.transformed(&place, h.units[0])));
+        if let Some((p, base)) = h.pointer.as_ref().zip(self.dims.base) {
+            for (o, (left, part)) in self.laptop_hands(t).into_iter().zip([(p.left, 0.0), (!p.left, 40.0)]) {
+                let Some(o) = o else { continue };
+                let place = o.arm.place(&base, h.units[0], left);
+                limbs.extend(h.model.pointing_limbs(&o.pose(&p.pose, p.pad.as_ref(), p.keys.as_ref())).iter().map(|l| hand::Limb { part: l.part + part, ..l.transformed(&place, h.units[0]) }));
+            }
+            if let Some(((_, place), (_, own))) = self.screen_hand(t).zip(p.touch.as_ref()) {
+                limbs.extend(own.iter().map(|l| l.transformed(&place, h.units[0])));
+            }
         } else if let Some((p, m)) = h.pointer.as_ref().and_then(|p| Some((p, self.pointer_placement(h, p, pointing?, t)))) {
             // The pointing hand's fingers are not the holding hand's: their parts are numbered apart.
             limbs.extend(p.limbs.iter().map(|l| hand::Limb { part: l.part + 10.0, ..l.transformed(&m, h.units[0]) }));
@@ -1880,19 +1931,29 @@ impl Engine {
         }
         if let Some(p) = &h.pointer {
             let (_, screen_z) = self.pointed_screen(t);
-            let laptop = self.laptop_hand(t);
             let round = |v: f32| (v * 20000.0).round() as i32;
-            let key = laptop.map(|o| o.key()).or(pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press].map(round).to_vec()));
-            let mut guard = p.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.0 != key || (key.is_some() && guard.1.is_none()) {
-                let mesh = laptop.zip(self.dims.base).map(|(o, base)| {
-                    o.vertices(&h.model, &o.pose(&p.pose, p.pad.as_ref()), &base, h.units[0], p.left)
-                }).or_else(|| pointing.map(|pose| {
-                    let glass = screen_z + 0.0002 * h.units[0];
-                    hand::pointing_vertices(&p.own, h.model.tip(2), &self.pointer_placement(h, p, pose, t), glass, 0.001 * h.units[0])
-                }));
-                let mesh = mesh.map(|mesh| upload_vertices(&self.device, &mesh, &h.triangles[p.left as usize], "pointing hand"));
-                *guard = (key, mesh);
+            let screen = self.screen_hand(t);
+            let pointing = pointing.or(screen.map(|s| s.0));
+            let point = |pose: hand::PointerPose| {
+                let glass = screen_z + 0.0002 * h.units[0];
+                let (own, place) = match (screen, &p.touch) {
+                    (Some((_, place)), Some((own, _))) => (own, place),
+                    _ => (&p.own, self.pointer_placement(h, p, pose, t)),
+                };
+                hand::pointing_vertices(own, h.model.tip(2), &place, glass, 0.001 * h.units[0])
+            };
+            let laptop = self.laptop_hands(t);
+            for (mesh, o, left) in [(&p.mesh, laptop[0], p.left), (&p.other, laptop[1], !p.left)] {
+                let pointing = pointing.filter(|_| left == p.left);
+                let key = o.map(|o| o.key()).or(pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press].map(round).to_vec()).map(|mut key| { key.extend(screen.iter().flat_map(|s| s.1.to_cols_array()).map(round)); key }));
+                let mut guard = mesh.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.0 != key || (key.is_some() && guard.1.is_none()) {
+                    let mesh = o.zip(self.dims.base).map(|(o, base)| {
+                        o.vertices(&h.model, &o.pose(&p.pose, p.pad.as_ref(), p.keys.as_ref()), &base, h.units[0], left)
+                    }).or_else(|| pointing.map(point));
+                    let mesh = mesh.map(|mesh| upload_vertices(&self.device, &mesh, &h.triangles[left as usize], "pointing hand"));
+                    *guard = (key, mesh);
+                }
             }
         }
     }
@@ -1922,7 +1983,12 @@ impl Engine {
             });
             let pointer = s.pointer.map(|(pointer, left)| {
                 let (own, limbs) = s.model.pointing(&pointer);
-                GpuPointer { left, own: own.vertices, limbs, pose: pointer, pad: s.trackpad.clone(), mesh: std::sync::Mutex::new((None, None)) }
+                let touch = s.touch.as_ref().map(|touch| {
+                    let (mut own, limbs) = s.model.pointing(touch);
+                    lid_hand::lengthen(&mut own.vertices);
+                    (own.vertices, limbs)
+                });
+                GpuPointer { left, own: own.vertices, limbs, pose: pointer, pad: s.trackpad.clone(), keys: s.keyboard.clone(), touch, mesh: Default::default(), other: Default::default() }
             });
             // (a laptop's lid is 212 mm tall, its size's own scale over that)
             let laptop = self.dims.base.map(|_| 0.212 / self.dims.hardware_scale);
@@ -1961,6 +2027,11 @@ impl Engine {
         self.pointer = path.filter(|p| !p.points.is_empty());
         self.pointer_height = height.max(0.0);
         self.plan_pad();
+    }
+
+    /// Sets what the hands type on a laptop (input-video seconds, with the touches' offset).
+    pub fn set_typing(&mut self, keys: &[type_hand::TypedKey]) {
+        self.typing = type_hand::Plan::new(keys);
     }
 
     /// Sets what a Mac recording scrolled, for a hand on a laptop's trackpad: at each time
@@ -3541,6 +3612,7 @@ impl Engine {
         let hold_mesh = self.hand.as_ref().and_then(|h| h.hold.as_ref()).map(|h| h.mesh.lock().unwrap_or_else(|e| e.into_inner()));
         let second_mesh = self.hand.as_ref().and_then(|h| h.second.as_ref()).map(|h| h.mesh.lock().unwrap_or_else(|e| e.into_inner()));
         let pointer_mesh = self.hand.as_ref().and_then(|h| h.pointer.as_ref()).map(|p| p.mesh.lock().unwrap_or_else(|e| e.into_inner()));
+        let other_mesh = self.hand.as_ref().and_then(|h| h.pointer.as_ref()).map(|p| p.other.lock().unwrap_or_else(|e| e.into_inner()));
         // Bind groups for active extra devices that have a live frame texture.
         let extra_video_bgs: Vec<Option<wgpu::BindGroup>> = self
             .extra_devices
@@ -3651,7 +3723,7 @@ impl Engine {
                 }
                 if draw_primary && primary_opacity >= 0.999 && self.hand.is_some() {
                     pass.set_pipeline(&lit.cast_hand);
-                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
+                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref()), other_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
                         draw(pass, &self.globals_bg, mesh);
                     }
                 }
@@ -3926,7 +3998,7 @@ impl Engine {
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &h.skin, &[]);
                     pass.set_pipeline(hand_pipe);
-                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
+                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref()), other_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
                         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..mesh.count, 0, 0..1);

@@ -101,7 +101,7 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
     /// The window's height in points, for the pointer's size.
     private var windowHeight: CGFloat = 0
     @MainActor private var pointerTimer: Timer?
-    /// Shortcuts pressed in the recorded app (Keystrokes: never what's typed), when that's on.
+    /// Shortcuts pressed in the recorded app, and when keys were typed (Keystrokes: never what), when that's on.
     private var keys: [Keystroke] = []
     @MainActor private var keyMonitor: Any?
     /// The recorded window's app, which keys count in only while it's in front.
@@ -297,9 +297,10 @@ public final class MacWindowRecording: NSObject, ScreenRecording, SCStreamOutput
         guard !event.isARepeat, let start = lock.withLock({ first }),
               window.display == nil ? front == ownerPID : front != ProcessInfo.processInfo.processIdentifier else { return }
         let flags = event.modifierFlags
-        guard let shown = Keystrokes.shortcut(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
-                                              command: flags.contains(.command), control: flags.contains(.control),
-                                              option: flags.contains(.option), shift: flags.contains(.shift)) else { return }
+        // (a key of typing: that one was pressed, not which)
+        let shown = Keystrokes.shortcut(characters: event.charactersIgnoringModifiers, keyCode: event.keyCode,
+                                        command: flags.contains(.command), control: flags.contains(.control),
+                                        option: flags.contains(.option), shift: flags.contains(.shift)) ?? ""
         let t = event.timestamp - start.seconds
         guard t >= 0 else { return }
         lock.withLock { keys.append(Keystroke(t: t, keys: shown)) }

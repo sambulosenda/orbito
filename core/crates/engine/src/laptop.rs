@@ -586,6 +586,68 @@ const ROWS: [&[(f32, Label)]; 6] = [
       (1.25, RightMod('⌘', "command")), (1., RightMod('⌥', "option")), (3., Arrows)],
 ];
 
+/// Where a key is on the deck: its middle across, and along from the deck's back edge, and half its
+/// width (the device's units). A key is known by what it types without shift ('a', '1', ';', ' '),
+/// or by one of `key`'s names.
+pub fn key_place(d: &PhoneDims, which: char) -> Option<(Vec2, f32)> {
+    let pitch = pitch(d);
+    let mut along = KEYS_BACK * MM * d.hardware_scale;
+    for row in ROWS.iter() {
+        let mut x = -pitch * 14.5 / 2.0;
+        for &(w, label) in row.iter() {
+            let span = w * pitch;
+            let here = match label {
+                Big(c) => c.to_ascii_lowercase() == which,
+                Pair(_, lower) => lower == which,
+                None => which == ' ',
+                Left("tab") => which == key::TAB,
+                Left("esc") => which == key::ESC,
+                Right("delete") => which == key::DELETE,
+                Right("return") => which == key::RETURN,
+                Left("shift") => which == key::SHIFT_LEFT,
+                Right("shift") => which == key::SHIFT_RIGHT,
+                LeftMod(_, "command") => which == key::COMMAND_LEFT,
+                RightMod(_, "command") => which == key::COMMAND_RIGHT,
+                LeftMod(_, "control") => which == key::CONTROL,
+                LeftMod(_, "option") => which == key::OPTION,
+                Arrows => {
+                    let at = [key::LEFT, key::UP, key::DOWN, key::RIGHT].iter().position(|k| *k == which);
+                    if let Some(k) = at {
+                        let (cx, cy) = [(0.5, 0.75), (1.5, 0.25), (1.5, 0.75), (2.5, 0.75)][k];
+                        return Some((Vec2::new(x + cx * pitch, along + cy * pitch), pitch / 2.0));
+                    }
+                    false
+                }
+                _ => false,
+            };
+            if here {
+                return Some((Vec2::new(x + span / 2.0, along + pitch / 2.0), span / 2.0));
+            }
+            x += span;
+        }
+        along += pitch;
+    }
+    Option::None
+}
+
+/// The keys that type nothing of their own.
+pub mod key {
+    pub const RETURN: char = '\n';
+    pub const TAB: char = '\t';
+    pub const DELETE: char = '\u{8}';
+    pub const ESC: char = '\u{1b}';
+    pub const LEFT: char = '←';
+    pub const RIGHT: char = '→';
+    pub const UP: char = '↑';
+    pub const DOWN: char = '↓';
+    pub const SHIFT_LEFT: char = '⇧';
+    pub const SHIFT_RIGHT: char = '\u{F001}';
+    pub const COMMAND_LEFT: char = '⌘';
+    pub const COMMAND_RIGHT: char = '\u{F002}';
+    pub const CONTROL: char = '⌃';
+    pub const OPTION: char = '⌥';
+}
+
 /// Whether `text` is drawn in strokes: an icon (private-use code points) always is, and anything
 /// on a system without SF Pro.
 fn stroked(text: &str) -> bool {

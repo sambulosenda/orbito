@@ -1,7 +1,8 @@
 import Foundation
 
 /// A keyboard shortcut pressed while a Mac window was recorded: when (seconds of the recording)
-/// and its keys as they're shown ("⌘K", "⇧⌘P", "↩").
+/// and its keys as they're shown ("⌘K", "⇧⌘P", "↩"). Or a key of typing: when, and no more (`keys` is
+/// empty), so that hands can type along.
 public struct Keystroke: Equatable, Sendable, Codable {
     public var t: Double
     public var keys: String
@@ -14,7 +15,7 @@ public struct Keystroke: Equatable, Sendable, Codable {
 
 /// Showing the shortcuts pressed in a Mac recording, as keycaps at the bottom of the video. Only
 /// shortcuts: a key with ⌘ or ⌃, or Return, Esc or Tab. What's typed (letters, words, a password)
-/// is never kept.
+/// is never kept: only the moments, for hands on the keyboard.
 public enum Keystrokes {
     /// The keys of a press as a shortcut ("⌃⌥⇧⌘K", in the order the Mac shows them), or nil for a
     /// key that's typing. `characters` is the key's character without modifiers; `keyCode` the
@@ -49,7 +50,7 @@ public enum Keystrokes {
     /// new recording: the video's own).
     public static func titles(_ keys: [Keystroke]) -> [Title] {
         var bursts: [[Keystroke]] = []
-        for k in keys.sorted(by: { $0.t < $1.t }) {
+        for k in keys.filter({ !$0.keys.isEmpty }).sorted(by: { $0.t < $1.t }) {
             if let last = bursts.last?.last, k.t - last.t < 0.7 { bursts[bursts.count - 1].append(k) } else { bursts.append([k]) }
         }
         return bursts.enumerated().map { i, burst in

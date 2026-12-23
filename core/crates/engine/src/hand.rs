@@ -821,13 +821,16 @@ pub struct Pointer {
     /// Other poses of the same hand, for one that moves its fingers (`lid_hand`): the joints in
     /// each, in the order of the file's `pose` lines.
     pub poses: Vec<Vec<(String, Quat)>>,
+    /// It is placed by its palm: `tip` is where the index's was in the first pose, whatever the
+    /// finger does since.
+    pub fixed: bool,
 }
 
 impl Pointer {
     /// From the text `tools/hands/point.py` writes: `tip`, `axis` and `pad` lines of three
     /// numbers, then `joint` lines as a grip's. A `pose` line starts the joints of another pose.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut p = Pointer { tip: Vec3::ZERO, axis: Vec3::ZERO, pad: Vec3::ZERO, rotations: Vec::new(), poses: Vec::new() };
+        let mut p = Pointer { tip: Vec3::ZERO, axis: Vec3::ZERO, pad: Vec3::ZERO, rotations: Vec::new(), poses: Vec::new(), fixed: false };
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let Some(kind) = words.next() else { continue };
@@ -838,6 +841,7 @@ impl Pointer {
                 ("axis", 3) => p.axis = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
                 ("pad", 3) => p.pad = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
                 ("pose", 0) => p.poses.push(Vec::new()),
+                ("fixed", 0) => p.fixed = true,
                 ("joint", 4) => p.poses.last_mut().unwrap_or(&mut p.rotations).push((name, Quat::from_xyzw(n[0], n[1], n[2], n[3]).normalize())),
                 _ => return Err(format!("not a pointer line: {line}")),
             }
@@ -1048,6 +1052,37 @@ pub fn pointer_placement(pose: PointerPose, screen: Vec2, screen_z: f32, unit: f
     let back = Vec3::new(-d.x, -d.y, 0.0).normalize() * 5.5 + Vec3::Z * 0.6;
     let place = Mat4::from_translation(target + back * pose.away) * Mat4::from_mat3(Mat3::from_cols(d, m, d.cross(m))) * Mat4::from_scale(Vec3::splat(unit));
     if left { Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * place } else { place }
+}
+
+/// How long before a touch the pointing hand comes in, and after it is out again.
+pub const POINT_IN: f64 = P_IN;
+pub const POINT_OUT: f64 = P_LIFT + P_LINGER + P_OUT;
+
+/// The same for a laptop's screen: the arm comes over the deck (`base`), not up from under it, as
+/// level as it has to be to keep clear of it: `own` is the hand in its own space.
+pub fn laptop_placement(own: &[Vertex], pose: PointerPose, screen: Vec2, screen_z: f32, unit: f32, left: bool, base: &crate::laptop::LaptopBase) -> Mat4 {
+    let mirror = Mat4::from_scale(Vec3::new(if left { -1.0 } else { 1.0 }, 1.0, 1.0));
+    let still = mirror * pointer_placement(PointerPose { away: 0.0, ..pose }, screen, screen_z, unit, left);
+    let tip = still.w_axis.truncate();
+    // How far it is over the deck; past its front edge it may go down again, but not steeply.
+    let over = |p: Vec3| {
+        let p = p - base.point(0.0, 0.0, 0.0);
+        (p.dot(base.up()) + (p.dot(base.dir()) - base.depth).max(0.0)) / unit
+    };
+    let skin: Vec<Vec3> = own.iter().step_by(37).filter(|v| v.pos[0] > -0.55).map(|v| Vec3::from(v.pos)).collect();
+    let turned = |a: f32| Mat4::from_translation(tip) * Mat4::from_rotation_x(-a) * Mat4::from_translation(-tip) * still;
+    // (a finger low on the screen can't be further over the deck than it is)
+    let least = (over(tip) - 0.008).clamp(0.002, 0.014);
+    let clear = |a: f32| { let m = turned(a); skin.iter().map(|p| over(m.transform_point3(*p))).fold(f32::MAX, f32::min) - least };
+    let (mut lo, mut hi) = (0.0f32, 70.0f32.to_radians());
+    if clear(lo) >= 0.0 { hi = lo } else {
+        for _ in 0..14 {
+            let mid = (lo + hi) / 2.0;
+            if clear(mid) >= 0.0 { hi = mid } else { lo = mid }
+        }
+    }
+    let back = Vec3::new(0.34, 0.0, 0.0) + base.dir() * 0.62 + base.up() * 0.05;
+    mirror * Mat4::from_translation(back * unit * pose.away) * turned(hi)
 }
 
 /// One of the hand's pictures (its skin, its detail map) as sRGB RGBA8, rows from the top:
@@ -1353,10 +1388,10 @@ impl HandModel {
         }
         let globals = self.globals(&rotations);
         // (the same point of the fingertip in either file, to a hair)
-        let tip = |p: &Pointer| match self.joints.iter().position(|j| j.name == "finger2-3.R") {
+        let tip = |p: &Pointer| if p.fixed { p.tip } else { match self.joints.iter().position(|j| j.name == "finger2-3.R") {
             Some(i) => (globals[i] * self.globals(&p.rotations)[i].inverse()).transform_point3(p.tip),
             None => p.tip,
-        };
+        } };
         let at = pose.turning.map_or(tip(pose.of), |(other, ..)| tip(pose.of).lerp(tip(other), over));
         let axis = pose.of.axis;
         let own = (own - axis * own.dot(axis)).normalize();

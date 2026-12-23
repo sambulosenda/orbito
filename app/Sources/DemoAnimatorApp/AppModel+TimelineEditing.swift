@@ -108,6 +108,7 @@ extension AppModel {
         touches = remap.touches(touches)
         censors = remap.censors(censors)
         hands = remap.hands(hands)
+        typing = remap.typing(typing)
         footage = new
         sourceDuration = new.duration
         pauses = nil
@@ -350,6 +351,7 @@ extension AppModel {
             // Keycaps are titles, in the edited video's time.
             let t0 = preview.trimStart
             let moved = keys.map { Keystroke(t: $0.t + start, keys: $0.keys) }
+            typing.append(TypedText(recorded: moved))
             titles += Keystrokes.titles(moved).map { title in
                 var t = title
                 t.start = max(0, (workingEdits.editedTime(ofSource: title.start) ?? title.start) - t0)
@@ -933,6 +935,7 @@ extension AppModel {
                 // Its shortcuts, as keycaps (a new recording: its times are the video's).
                 if footage.clips.count == 1, let keys = Self.recordedKeys.removeValue(forKey: footage.clips[0].url) {
                     titles += Keystrokes.titles(keys)
+                    if !keys.isEmpty { typing.append(TypedText(recorded: keys)) }
                 }
                 let found: TouchSet
                 if let recorded {

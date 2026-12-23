@@ -388,7 +388,10 @@ extension AppModel {
 
     func pushCensors() { preview.setCensors(censorRegions(censors, edits: edits)) }
 
-    func pushHands() { preview.setHandSpans(handSpans(hands, edits: edits)) }
+    func pushHands() {
+        preview.setHandSpans(handSpans(hands, edits: edits))
+        preview.setTyping(Typing.keys(typing, edits: edits))
+    }
 
     func drawCensor() {
         guard !refuseLocked(.blur) else { return }

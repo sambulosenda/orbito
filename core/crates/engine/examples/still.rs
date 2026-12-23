@@ -317,6 +317,14 @@ fn main() {
         }).collect();
         engine.set_pointer(Some(engine::TouchTrack { points }), 0.03);
     }
+    // TYPE=<start>,<characters a second>,<text>: what the hands type (with KEYBOARD=keyboard.txt).
+    if let Ok(typed) = std::env::var("TYPE") {
+        let mut parts = typed.splitn(3, ',');
+        let mut number = || parts.next().and_then(|v| v.parse::<f64>().ok()).expect("TYPE");
+        let (start, rate) = (number(), number());
+        let keys: Vec<_> = parts.next().unwrap_or("").chars().enumerate().map(|(i, key)| engine::type_hand::TypedKey { t: start + i as f64 / rate, key, held: 0 }).collect();
+        engine.set_typing(&keys);
+    }
     // SCROLL=t,x,y[;…]: how far the fingers have scrolled by those times, in screens.
     if let Ok(list) = std::env::var("SCROLL") {
         let points = list.split(';').filter_map(|one| {
@@ -350,6 +358,9 @@ fn main() {
             pointer: pointer.map(|_| (engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(std::env::var("POINTER_FILE").unwrap_or_else(|_| "pointer.txt".into()))).expect("pointer")).expect("pointer"), !left)),
             // TRACKPAD=<file>: a laptop's hand works its trackpad too (trackpad.txt).
             trackpad: std::env::var("TRACKPAD").ok().map(|f| engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(f)).expect("trackpad")).expect("trackpad")),
+            keyboard: std::env::var("KEYBOARD").ok().map(|f| engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(f)).expect("keyboard")).expect("keyboard")),
+            // TOUCH=pointer.txt: it touches the laptop's screen (TAP) instead.
+            touch: std::env::var("TOUCH").ok().map(|f| engine::hand::Pointer::parse(&std::fs::read_to_string(dir.join(f)).expect("touch")).expect("touch")),
             device_height: height,
             skin_rgba: &rgba,
             detail_rgba: &detail,

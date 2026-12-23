@@ -40,33 +40,35 @@ struct DeviceHandSection: View {
                 HandSkinRow()
                 InspectorSegmented("Which Hand", selection: $model.style.handLeft,
                                    items: [SegmentItem(true, "Left"), SegmentItem(false, "Right")])
-                Toggle("Use the Trackpad", isOn: Binding(get: { model.style.handPointer }, set: { on in
+                InspectorSegmented("Clicks On", selection: Binding(get: { LaptopClicks(model.style) }, set: { on in
                     model.checkpoint()
-                    model.setLaptopHand(model.style.hand, trackpad: on)
-                }))
-                    .help("The hand's finger follows the recording's pointer on the trackpad and presses at its clicks. Two fingers push what's scrolled.")
-                if model.handIsOnTrackpad, !model.cameraShowsTrackpad {
-                    Button("Look at the Trackpad") {
+                    model.changeLaptopHand { on.apply(to: &$0) }
+                }), items: LaptopClicks.allCases.map { SegmentItem($0, $0.title) })
+                    .help("Trackpad: a finger follows the recording's pointer and presses at its clicks, and two fingers push what's scrolled. Screen: a finger touches the screen at each click. None: the hand only opens the lid and types.")
+                TypingRows()
+                if model.handIsOnDeck, !model.cameraShowsTrackpad {
+                    Button("Look at the Hands") {
                         model.checkpoint()
                         model.lookAtTrackpad()
                     }
                         .buttonStyle(InspectorPillButtonStyle())
                         .help("Tilts the camera down: from straight ahead the arm is in front of the screen.")
                 }
-                Text("It opens the lid when that opens from shut (Open the Lid, or a lid key), and is on the trackpad while the pointer moves, clicks or scrolls.")
+                Text("It opens the lid when that opens from shut (Open the Lid, or a lid key), and comes back for what is clicked, scrolled and typed.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .help("A hand opens the laptop's lid and works its trackpad.")
+            .help("A hand opens the laptop's lid, works its trackpad or touches its screen, and types with the other.")
         }
     }
 }
 
 extension AppModel {
-    /// Whether a hand works the laptop's trackpad in this video: it is on, with something to do.
-    var handIsOnTrackpad: Bool {
-        style.hand != 0 && style.handPointer && Hands.opensLid(style) && (!touches.isEmpty || touches.pointer != nil)
+    /// Whether a hand works the laptop's trackpad or its keys in this video: it is on, with something to do.
+    var handIsOnDeck: Bool {
+        style.hand != 0 && Hands.opensLid(style)
+            && (!typing.isEmpty || (style.handPointer && !style.handTouchScreen && (!touches.isEmpty || touches.pointer != nil)))
     }
 
     /// Whether the camera looks down at the deck, where the hand is.
@@ -94,13 +96,24 @@ extension AppModel {
     /// Gives a laptop a hand (0: takes it away), on its trackpad or only to open its lid. The
     /// camera goes to the trackpad with a hand that is on it, and back without: the director's
     /// move is made again, or the scene's camera moves. One of the user's own stays as it is.
-    func setLaptopHand(_ skin: UInt32, trackpad: Bool? = nil) {
-        let was = handIsOnTrackpad
+    func setLaptopHand(_ skin: UInt32, trackpad: Bool? = nil, touch: Bool? = nil) {
+        changeLaptopHand { s in
+            s.hand = skin
+            if let trackpad { s.handPointer = trackpad }
+            if let touch { s.handTouchScreen = touch }
+        }
+    }
+
+    /// The same for what is typed.
+    func setTyping(_ list: [TypedText]) { changeLaptopHand(typing: list) { _ in } }
+
+    func changeLaptopHand(typing list: [TypedText]? = nil, _ change: (inout Style) -> Void) {
+        let was = handIsOnDeck
         var s = style
-        s.hand = skin
-        if let trackpad { s.handPointer = trackpad }
-        style = s
-        guard handIsOnTrackpad != was else { return }
+        change(&s)
+        if s != style { style = s }
+        if let list { typing = list }
+        guard handIsOnDeck != was else { return }
         if hasUntouchedDirectorMove, !isLocked(.camera) {
             direct()
         } else if was {
@@ -108,6 +121,77 @@ extension AppModel {
         } else if !shots.contains(where: { !$0.isDevice }), Hands.cameraIsUntouched(style) {
             Hands.lookAtTrackpad(&style)
         }
+    }
+}
+
+/// Where a laptop's hand plays the recording's clicks.
+enum LaptopClicks: CaseIterable, Hashable {
+    case trackpad, screen, none
+
+    var title: String {
+        switch self {
+        case .trackpad: return "Trackpad"
+        case .screen: return "Screen"
+        case .none: return "None"
+        }
+    }
+
+    init(_ s: Style) { self = s.handTouchScreen ? .screen : s.handPointer ? .trackpad : .none }
+
+    func apply(to s: inout Style) {
+        s.handTouchScreen = self == .screen
+        s.handPointer = self == .trackpad
+    }
+}
+
+/// What both hands type on the laptop's keyboard, each with its start and its speed.
+private struct TypingRows: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        let edits = model.edits
+        let length = Float(max(0.1, edits?.duration ?? model.sourceDuration))
+        ForEach(model.typing) { typed in
+            HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 6) {
+                    if let keys = typed.recorded {
+                        Text("Typed in the recording: \(keys.count) \(keys.count == 1 ? "key" : "keys")")
+                            .font(.callout)
+                            .help("The hands press a key whenever one was pressed. Bezelcut keeps the moments of what's typed, never the letters: only shortcuts are the keys they were.")
+                    } else {
+                        TextField("Text to type", text: Binding(get: { typed.text }, set: { v in change(typed.id) { $0.text = v } }), axis: .vertical)
+                            .textFieldStyle(.roundedBorder)
+                            .lineLimit(1...4)
+                        InspectorPair {
+                            ValueSlider("Starts", value: Binding(get: { Float(edits?.editedTime(ofSource: typed.start) ?? typed.start) },
+                                                                 set: { v in change(typed.id) { $0.start = edits?.sourceTime(at: Double(v)) ?? Double(v) } }),
+                                        in: 0...length, format: .seconds)
+                            ValueSlider("Speed", value: Binding(get: { Float(typed.rate / TypedText.defaultRate) },
+                                                                set: { v in change(typed.id) { $0.rate = Double(v) * TypedText.defaultRate } }),
+                                        in: Float(TypedText.rates.lowerBound / TypedText.defaultRate)...Float(TypedText.rates.upperBound / TypedText.defaultRate), format: .multiplier)
+                        }
+                    }
+                }
+                Button {
+                    model.checkpoint()
+                    model.setTyping(model.typing.filter { $0.id != typed.id })
+                } label: { Image(systemName: "minus.circle") }
+                    .buttonStyle(.plain)
+                    .help("Remove this typing")
+            }
+        }
+        Button("Add Typing") {
+            model.checkpoint()
+            let at = edits?.sourceTime(at: model.preview.time) ?? model.preview.time
+            model.setTyping(model.typing + [TypedText(text: "Hello there", start: at)])
+        }
+            .buttonStyle(InspectorPillButtonStyle())
+            .help("Both hands type some text on the laptop's keyboard, from the playhead on.")
+    }
+
+    private func change(_ id: UUID, _ change: (inout TypedText) -> Void) {
+        guard let i = model.typing.firstIndex(where: { $0.id == id }) else { return }
+        change(&model.typing[i])
     }
 }
 

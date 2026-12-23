@@ -9,6 +9,7 @@
 //! is work for it, it goes on from the lid down to the pad.
 use crate::hand::{wander, HandModel, Pointer, Pointing};
 use crate::laptop::{LaptopBase, Trackpad};
+use crate::type_hand;
 use crate::lid_hand::{self, Arm, Opener, Opening};
 use crate::touch::TouchTrack;
 use glam::{Mat4, Vec2, Vec3};
@@ -24,7 +25,7 @@ const AFTER: f64 = 0.9;
 /// A time on the pad shorter than this is not worth coming for.
 const SHORTEST: f64 = 0.6;
 /// The lid is out of its way from this many degrees on, and a hand that opened it and left this long after.
-const CLEAR: f32 = 75.0;
+pub const CLEAR: f32 = 75.0;
 const CLEARED: f64 = 0.90;
 
 /// The forearm's and the palm's tilt (degrees), and how high the finger is raised before a click
@@ -324,19 +325,47 @@ pub struct LaptopHand {
     lid: [[f32; 6]; lid_hand::POSES],
     pad: [[f32; 6]; 5],
     over: f32,
+    /// The same for `keyboard.txt`, and how far it is to that hand from the one above (`type_hand`).
+    pub(crate) keys: [[f32; 6]; type_hand::POSES],
+    pub(crate) typing: f32,
     /// The pad's face (a point of it), on which the fingertip is squashed.
     glass: Option<Vec3>,
 }
 
 impl From<Opener> for LaptopHand {
     fn from(o: Opener) -> Self {
-        LaptopHand { arm: o.arm, lid: o.to, pad: [[0.0; 6]; 5], over: 0.0, glass: None }
+        LaptopHand { arm: o.arm, lid: o.to, pad: [[0.0; 6]; 5], over: 0.0, keys: [[0.0; 6]; type_hand::POSES], typing: 0.0, glass: None }
     }
 }
 
 impl LaptopHand {
-    /// The hand's joints, from the two files.
-    pub fn pose<'a>(&'a self, lid: &'a Pointer, pad: Option<&'a Pointer>) -> Pointing<'a> {
+    /// A hand on the keys and nowhere else.
+    pub(crate) fn on_keys(arm: Arm, keys: [[f32; 6]; type_hand::POSES]) -> Self {
+        LaptopHand { arm, lid: [[0.0; 6]; lid_hand::POSES], pad: [[0.0; 6]; 5], over: 0.0, keys, typing: 1.0, glass: None }
+    }
+
+    /// This hand on its way to `keys`, `k` of it, through the air.
+    pub(crate) fn toward(self, keys: LaptopHand, k: f32, up: Vec3, unit: f32) -> LaptopHand {
+        let mix = |a: f32, b: f32| a + (b - a) * k;
+        let arm = Arm {
+            ball: self.arm.ball.lerp(keys.arm.ball, k) + up * 0.040 * unit * (std::f32::consts::PI * k).sin(),
+            yaw: mix(self.arm.yaw, keys.arm.yaw),
+            slope: mix(self.arm.slope, keys.arm.slope),
+            roll: mix(self.arm.roll, keys.arm.roll),
+        };
+        LaptopHand { arm, keys: keys.keys, typing: k.clamp(0.0, 0.9999), glass: self.glass.filter(|_| k <= 0.0), ..self }
+    }
+
+    /// The hand's joints, from the files.
+    pub fn pose<'a>(&'a self, lid: &'a Pointer, pad: Option<&'a Pointer>, keys: Option<&'a Pointer>) -> Pointing<'a> {
+        if let Some(keys) = keys.filter(|_| self.typing > 0.0) {
+            let (of, to): (_, &[[f32; 6]]) = match pad {
+                _ if self.typing >= 1.0 => return Pointing { of: keys, to: &self.keys, turning: None },
+                Some(pad) if self.over > 0.5 => (pad, &self.pad),
+                _ => (lid, &self.lid),
+            };
+            return Pointing { of, to, turning: Some((keys, &self.keys, self.typing)) };
+        }
         match pad {
             Some(pad) if self.over >= 1.0 => Pointing { of: pad, to: &self.pad, turning: None },
             Some(pad) if self.over > 0.0 => Pointing { of: lid, to: &self.lid, turning: Some((pad, &self.pad, self.over)) },
@@ -349,8 +378,8 @@ impl LaptopHand {
         let round = |v: f32| (v * 20000.0).round() as i32;
         let small = |v: &f32| round(v * 0.05);
         let mut out: Vec<i32> = self.arm.ball.to_array().iter().chain(&[self.arm.yaw, self.arm.slope, self.arm.roll]).map(|v| round(*v)).collect();
-        out.extend(self.lid.iter().chain(&self.pad).flatten().map(small));
-        out.push(round(self.over));
+        out.extend(self.lid.iter().chain(&self.pad).chain(&self.keys).flatten().map(small));
+        out.extend([round(self.over), round(self.typing)]);
         out
     }
 
@@ -410,7 +439,7 @@ fn on_pad(base: &LaptopBase, pad: &Trackpad, unit: f32, plan: &Plan, t: f64, off
     let height = BALL + RAISE * up_by - DEEP * press * hold + (0.003 + 0.006 * two) * lift * hold + 0.050 * high;
     let mut arm = Arm { ball: Vec3::ZERO, yaw, slope: SLOPE.to_radians(), roll: (ROLL - 180.0).to_radians() };
     arm.ball = glass + Vec3::X * across - front * ahead + up * height * unit + (-arm.level(base) * 0.42 + up * 0.03) * gone * unit;
-    LaptopHand { arm, lid: [[0.0; 6]; lid_hand::POSES], pad: to, over: 1.0, glass: Some(glass) }
+    LaptopHand { arm, lid: [[0.0; 6]; lid_hand::POSES], pad: to, over: 1.0, keys: [[0.0; 6]; type_hand::POSES], typing: 0.0, glass: Some(glass) }
 }
 
 /// The hand on the pad at `t` (the video's seconds), or on its way there or off, or None while it
@@ -535,7 +564,7 @@ mod tests {
             for i in 0..42 {
                 let t = 1.05 + i as f64 * 0.21;
                 let Some(at) = r.at(&plan, &on, t, left) else { continue };
-                let joints = at.pose(&lid, Some(&pose));
+                let joints = at.pose(&lid, Some(&pose), None);
                 let skin = at.vertices(&model, &joints, &r.base, r.unit, left);
                 if let Some(what) = r.hits(&skin, &model.pointing_as(&joints)) {
                     bad.push(format!("{size:?} left {left} at {t:.2} s: {what}"));
@@ -701,7 +730,7 @@ mod tests {
                 for i in 0..=14 {
                     let t = let_go + TURN * i as f64 / 14.0;
                     let at = hand_at(t).unwrap();
-                    let joints = at.pose(&lid, Some(&pose));
+                    let joints = at.pose(&lid, Some(&pose), None);
                     let skin = at.vertices(&model, &joints, &r.base, r.unit, left);
                     if let Some(what) = r.hits(&skin, &model.pointing_as(&joints)) {
                         bad.push(format!("{size:?} left {left}, {:.2} s after the lid: {what}", t - let_go));
