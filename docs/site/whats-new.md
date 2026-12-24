@@ -11,7 +11,7 @@
 - **Two hands on the iPhone Duo**: `Held In: Two Hands` puts a hand on each half while the phone lies open. `Screens fade with hinge` darkens and blurs the turning half as it folds.
 - **Keys that light up**: A MacBook's keyboard lights itself in a dark scene and goes out in a bright one. Projects you already have keep the look they had.
 - **Truer devices**: iPhone 17 and iPhone Air drawn from Apple's own 3D models and Galaxy S26 Ultra from Samsung's, the Pixels' backs redrawn from photos of the real ones, and an Apple Watch Ultra 4 with Ocean, Alpine, Trail and Milanese straps.
-- **Screen UI**: Put a clean iOS status bar, a browser toolbar, or the macOS menu bar and Dock on a recording, or set it in a desktop wallpaper frame. The notch can be hidden too.
+- **Screen UI**: Put a browser toolbar, or the macOS menu bar and Dock, on a recording, or set it in a desktop wallpaper frame. A recording without a status bar can have a clean iOS one. The notch can be hidden too.
 - **More control over the look**: Any colour for a device, as metal or matte clay; exposure, contrast and saturation for the whole frame; `Even to the Edges` for a background that stays pure white into the corners; and new fade and dip to black transitions.
 - **Export what you need**: Export a `Custom Range` instead of the whole video, and give the canvas a `Custom Size`.
 - **More for agents**: Agents can add hands and choose how they hold, light the keys, and set the new device, screen and colour options.
