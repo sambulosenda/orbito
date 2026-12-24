@@ -1619,7 +1619,8 @@ impl FrameRenderer {
         cfg.input_quarter_turns = settings.input_quarter_turns % 4;
         let (cw, ch) = (settings.crop_w.clamp(0.05, 1.0), settings.crop_h.clamp(0.05, 1.0));
         cfg.crop = [settings.crop_x.clamp(0.0, 1.0 - cw), settings.crop_y.clamp(0.0, 1.0 - ch), cw, ch];
-        let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
+        let mut engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
+        engine.set_baked_source(Some(Arc::new(baked_stage)));
         let renderer = FrameRenderer { engine: Mutex::new(engine), hand: Mutex::new(None) };
         renderer.sync_hand(&mut renderer.engine.lock().unwrap_or_else(|e| e.into_inner()), hand);
         Ok(Arc::new(renderer))
@@ -2329,6 +2330,25 @@ mod apple {
             )
         })
     }
+}
+
+static STAGE_FOLDER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Where baked rooms (`<name>/stage.bin` with its `atlas_N.png`) are found. Set once at launch,
+/// before renderers are made. Without it, or without a room's folder, the desk is the procedural one.
+#[uniffi::export]
+pub fn set_stage_pack_folder(path: String) {
+    *STAGE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
+}
+
+/// Reads a baked room from the stage folder. Each renderer keeps its own copy on the GPU, so
+/// nothing is held here.
+fn baked_stage(name: &str, height: u32) -> Option<engine::baked::BakedStage> {
+    let room = STAGE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?.join(name);
+    if !room.join("stage.bin").is_file() {
+        return None;
+    }
+    engine::baked::load(&room, height).map_err(|e| eprintln!("[baked-stage] {name}: {e}")).ok()
 }
 
 static DEVICE_FOLDER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);

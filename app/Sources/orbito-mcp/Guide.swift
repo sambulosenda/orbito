@@ -445,18 +445,19 @@ let guideSections: [(title: String, body: String)] = [
     - **Epic Concrete:** raw architectural concrete 3D desk with a Studio Display (for wide/Mac
       recordings; adaptive for phones/tablets), optical lens blur, subtle film grain, and a
       multi-shot cinematic camera sequence.
-    - **Warm Desk:** oiled dark walnut 3D desk with a charcoal felt desk mat, warm studio light,
-      subtle screen glow, and a sweeping multi-shot camera glide.
+    - **Warm Desk:** oiled dark walnut 3D desk with a MacBook Pro (for wide/Mac recordings), a
+      charcoal felt desk mat, warm studio light, and a sweeping multi-shot camera glide.
     - **Daylight Desk:** pale Scandinavian oak 3D desk against a bright daylight plaster wall with
       a clean multi-shot push-in.
     - **Obsidian Desk:** honed dark Nero Marquina slate 3D desk with a stitched black leather mat,
       glowing architectural lamp, rim lighting, reflection and bloom, and keynote camera sweeps.
-    - **Golden Loft:** sun-drenched golden-hour creative loft with smoked oak desk, Venetian blind
+    - **Golden Loft:** a MacBook Pro in a golden-hour creative loft with smoked oak desk, Venetian blind
       sunset light, brushed brass lamp, terracotta botanical planter, and editorial camera cuts.
     - **Midnight Studio:** pro creator dark studio desk with acoustic slats, dual amber/indigo wall
       bias wash, glowing tungsten lamp, monitor lightbar, and dramatic launch cuts.
-    - **Ecosystem Desk:** paired multi-device hero desk placing a Studio Display or MacBook alongside
-      a companion iPhone docked on its own MagSafe stand, with editorial cuts between both screens.
+    - **Ecosystem Desk:** a MacBook Pro beside a companion iPhone docked on its own MagSafe stand,
+      with editorial cuts between both screens. (With two devices every desk does this: the second
+      stands on the desk at its real size and gets its own close-up.)
       Any desk stage also accepts `stage_mood` (`auto`, `daylight`, `golden-hour`, `night`) and
       individual prop toggles (`stage_peripherals`, `stage_lamp`, `stage_plant`, `stage_wall_art`).
 

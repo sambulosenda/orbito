@@ -12,7 +12,7 @@ use crate::mesh::{DeviceColor, DeviceSize, Mesh, PhoneDims, MAT_CUTOUT, MAT_GLAS
 use glam::{Mat4, Vec2, Vec3};
 
 /// Millimetres to world units: total height from panel top to foot bottom is 478 mm = 2.0 units.
-const MM: f32 = 2.0 / 478.0;
+pub(crate) const MM: f32 = 2.0 / 478.0;
 
 /// Panel height (362 mm) and clearance under the panel to the desk (116 mm).
 const PANEL_H: f32 = 362.0 * MM;

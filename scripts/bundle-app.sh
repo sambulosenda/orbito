@@ -73,6 +73,11 @@ ditto "$REPO_ROOT/app/Resources/AppleModels" "$APP/Contents/Resources/AppleModel
 if [ -f "$REPO_ROOT/app/Resources/Hands/hand_r.glb" ]; then
     ditto "$REPO_ROOT/app/Resources/Hands" "$APP/Contents/Resources/Hands"
 fi
+# The photoreal rooms behind the desk templates (stagebake/ makes them; README there). Without
+# them the desks are the simpler ones the renderer draws itself.
+if [ -d "$REPO_ROOT/app/Resources/Stages" ]; then
+    ditto "$REPO_ROOT/app/Resources/Stages" "$APP/Contents/Resources/Stages"
+fi
 # duo-pose: what folds an iPhone Duo simulator while Bezelcut records it (an iOS Simulator
 # program; skipped, with a note, on a Mac without the simulator SDK).
 "$REPO_ROOT/scripts/build-duo-pose.sh" "$APP/Contents/Resources/duo-pose"

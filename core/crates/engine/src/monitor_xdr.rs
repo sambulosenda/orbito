@@ -17,7 +17,7 @@ use glam::{Mat4, Vec2, Vec3};
 use std::f32::consts::{FRAC_PI_2, PI};
 
 /// Millimetres to world units: panel top to foot underside is 531 mm = 2.0 units.
-const MM: f32 = 2.0 / 531.0;
+pub(crate) const MM: f32 = 2.0 / 531.0;
 
 const PANEL_H: f32 = 362.0 * MM;
 const STAND_CLEARANCE: f32 = 169.0 * MM;

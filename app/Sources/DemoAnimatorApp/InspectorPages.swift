@@ -982,6 +982,13 @@ struct StageSection: View {
                 Toggle("Workspace Props", isOn: $model.style.stageProps)
                     .help("Places the architectural desk lamp, botanical planter, wall art, keyboard, trackpad, coffee cup, or MagSafe stand in the studio")
 
+                if DeviceModels.stageFolder != nil {
+                    Text("The desk is photoreal with Auto lighting and every prop on. Anything else uses a simpler drawn desk.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+
                 if model.style.stageProps {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
                         ForEach(StageProp.allCases) { prop in
