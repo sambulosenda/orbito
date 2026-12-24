@@ -22,6 +22,7 @@ pub mod phone_model;
 mod galaxy_model;
 pub mod monitor;
 pub mod monitor_xdr;
+pub mod baked;
 pub mod stage;
 pub mod watch;
 mod logo;
@@ -212,6 +213,25 @@ pub struct HandSetup<'a> {
     pub skin_height: u32,
 }
 
+/// Finds a baked room by name (`walnut-phone`) for a picture this many pixels tall, so a
+/// thumbnail can be given smaller atlases; None when there is no such pack.
+pub type BakedSource = std::sync::Arc<dyn Fn(&str, u32) -> Option<baked::BakedStage> + Send + Sync>;
+
+/// A baked stage on the GPU: its mesh and its atlas layers.
+struct GpuBaked {
+    mesh: GpuMesh,
+    group: wgpu::BindGroup,
+    /// A whole desk with nothing baked on it: its mesh as it came, for the phone stands to be put
+    /// where the phones are, and the scale and the stands it has now.
+    desk: Option<(mesh::Mesh, baked::Desk)>,
+    units: f32,
+    stands: Vec<stage::CompanionStand>,
+    /// The display the keyboard and trackpad are in front of, if there is one.
+    keys: Option<stage::CompanionStand>,
+    /// The stands and the keyboard alone, which cast a shadow with the devices.
+    stand_mesh: Option<GpuMesh>,
+}
+
 struct GpuHand {
     model: std::sync::Arc<hand::HandModel>,
     /// Its triangles, of the right hand and of the left: the same in every pose.
@@ -346,9 +366,20 @@ pub struct Engine {
     shadow_stage_pipe: wgpu::RenderPipeline,
     shadow_map_view: wgpu::TextureView,
     shadow_map_bg: wgpu::BindGroup,
+    shadow_map_sampler: wgpu::Sampler,
     stage_mesh: GpuMesh,
     stage_lighting: stage::Lighting,
-    stage_mesh_key: (bool, stage::PropLayout, u32, i32, Option<stage::CompanionStand>),
+    stage_mesh_key: (bool, stage::PropLayout, u32, i32, Vec<stage::CompanionStand>),
+    baked_pipe: wgpu::RenderPipeline,
+    baked_layout: wgpu::BindGroupLayout,
+    baked_sampler: wgpu::Sampler,
+    /// A baked room drawn in place of the procedural desk (see `set_baked_stage`).
+    baked: Option<GpuBaked>,
+    /// Where baked rooms come from, by name, and the name last asked for (loaded or not).
+    baked_source: Option<BakedSource>,
+    baked_name: Option<&'static str>,
+    /// The bound environment is the baked room's own, not the studio or the style's HDR.
+    baked_env: bool,
     phone_pipe: wgpu::RenderPipeline,
     screen_pipe: wgpu::RenderPipeline,
     hand_layout: wgpu::BindGroupLayout,
@@ -829,6 +860,68 @@ impl Engine {
             depth_state(true, wgpu::CompareFunction::Less),
             Some(wgpu::Face::Back),
         );
+        let baked_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("baked stage"),
+            entries: &[
+                wgpu::BindGroupLayoutEntry {
+                    binding: 0,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Float { filterable: true },
+                        view_dimension: wgpu::TextureViewDimension::D2Array,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 1,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+                    count: None,
+                },
+                // The devices' shadow map, for what they keep of the key light from the room.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 3,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
+            ],
+        });
+        let layout_baked = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+            label: Some("baked stage"),
+            bind_group_layouts: &[Some(&globals_layout), Some(&video_layout), Some(&baked_layout)],
+            immediate_size: 0,
+        });
+        // Leaves are single sheets seen from both sides, so nothing is culled.
+        let baked_pipe = pipeline_with(
+            "baked stage",
+            &layout_baked,
+            "vs_stage",
+            "fs_baked",
+            &[Some(vertex_layout.clone())],
+            None,
+            depth_state(true, wgpu::CompareFunction::Less),
+            None,
+        );
+        let baked_sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("baked stage"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            anisotropy_clamp: 16,
+            ..Default::default()
+        });
         let stage_depth_pipe = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("stage depth"),
             layout: Some(&layout0),
@@ -885,8 +978,8 @@ impl Engine {
             cache: None,
         });
         let init_props = Self::prop_layout_for(&cfg, &dims);
-        let stage_mesh_key = (cfg.style.stage.has_mat(), init_props, cfg.style.stage_prop_mask, 0, None);
-        let (stage_mesh, stage_lighting) = stage::build_lit(stage_mesh_key.0, init_props, stage_mesh_key.2, 0.0, None);
+        let stage_mesh_key = (cfg.style.stage.has_mat(), init_props, cfg.style.stage_prop_mask, 0, Vec::new());
+        let (stage_mesh, stage_lighting) = stage::build_lit(stage_mesh_key.0, init_props, stage_mesh_key.2, 0.0, &[]);
         let stage_mesh = upload_mesh(&device, &stage_mesh, "stage");
         // (With the video's group: a laptop's base is lit by its screen, `lid_spill`.)
         let phone_pipe = pipeline(
@@ -1333,9 +1426,17 @@ impl Engine {
             shadow_stage_pipe,
             shadow_map_view,
             shadow_map_bg,
+            shadow_map_sampler,
             stage_mesh,
             stage_mesh_key,
             stage_lighting,
+            baked_pipe,
+            baked_layout,
+            baked_sampler,
+            baked: None,
+            baked_source: None,
+            baked_name: None,
+            baked_env: false,
             phone_pipe,
             screen_pipe,
             hand_layout,
@@ -1434,7 +1535,7 @@ impl Engine {
                 *guard = None;
             }
         }
-        if studio_changed && self.env_custom.is_none() {
+        if studio_changed && self.env_custom.is_none() && !self.baked_env {
             self.env_studio = style.studio;
             self.bind_env(&envmap::studio(style.studio));
         }
@@ -1494,9 +1595,11 @@ impl Engine {
         }
     }
 
-    fn companion_stand(&self) -> Option<stage::CompanionStand> {
+    /// Where the other devices that are upright phones stand on the desk, first to last.
+    fn companion_stands(&self) -> Vec<stage::CompanionStand> {
+        let mut stands = Vec::new();
         if !self.stage_active() || !self.cfg.style.stage_props || (self.cfg.style.stage_prop_mask & stage::PROP_PERIPHERALS) == 0 {
-            return None;
+            return stands;
         }
         let dh = 2.0 * self.dims.half_h;
         let floor_y = self.stage_floor_y();
@@ -1514,20 +1617,125 @@ impl Engine {
             if is_portrait_phone {
                 let center = Vec3::new(dev.cfg.pos_x, -dev.cfg.pos_y, dev.cfg.pos_z) * dh;
                 let p = self.stage_transform(floor_y).inverse().transform_point3(center);
-                return Some(stage::CompanionStand::new(p.x, p.z, p.y.max(0.35), dev.cfg.yaw_deg, dev.cfg.scale.clamp(0.35, 1.4)));
+                stands.push(stage::CompanionStand::new(p.x, p.z, p.y.max(0.35), dev.cfg.yaw_deg, dev.cfg.scale.clamp(0.35, 1.4)));
             }
         }
-        None
+        stands
+    }
+
+    /// The baked room that stands in for the procedural desk as things are, if one was made for
+    /// it: for a phone by itself a close-up with the phone's own shadow in it, for a laptop or for
+    /// several devices the whole desk. Every prop is baked in, so anything else (a prop switched
+    /// off, a lighting mood) keeps the procedural desk.
+    fn wanted_baked(&self) -> Option<&'static str> {
+        use stage::{PropLayout, Stage};
+        let st = &self.cfg.style;
+        if !self.stage_active() || !st.stage_props || st.stage_prop_mask & stage::PROP_ALL != stage::PROP_ALL || st.stage_mood != stage::StageMood::Auto {
+            return None;
+        }
+        let alone = self.primary_placement.pos_x.abs() < 1e-3 && !self.extra_devices.iter().any(|d| d.cfg.face_cam.is_none());
+        let desk = match self.prop_layout() {
+            PropLayout::PhoneStand => !alone,
+            PropLayout::Laptop | PropLayout::Laptop16 | PropLayout::Desktop | PropLayout::DesktopXdr | PropLayout::DesktopImac => true,
+            _ => return None,
+        };
+        Some(match (st.stage, desk) {
+            (Stage::Walnut, false) => "walnut-phone",
+            (Stage::Oak, false) => "oak-phone",
+            (Stage::Concrete, false) => "concrete-phone",
+            (Stage::Obsidian, false) => "obsidian-phone",
+            (Stage::Loft, false) => "loft-phone",
+            (Stage::Midnight, false) => "midnight-phone",
+            (Stage::Walnut, true) => "walnut-desk",
+            (Stage::Oak, true) => "oak-desk",
+            (Stage::Concrete, true) => "concrete-desk",
+            (Stage::Obsidian, true) => "obsidian-desk",
+            (Stage::Loft, true) => "loft-desk",
+            (Stage::Midnight, true) => "midnight-desk",
+            (Stage::None, _) => return None,
+        })
+    }
+
+    /// Engine units to a metre: every device is 2 units tall, whatever its real height.
+    fn units_per_metre(dims: &mesh::PhoneDims) -> f32 {
+        let mm = match dims.model {
+            _ if dims.base.is_some() => laptop::MM * dims.hardware_scale,
+            mesh::DeviceSize::Monitor => monitor::MM,
+            mesh::DeviceSize::MonitorXdr => monitor_xdr::MM,
+            mesh::DeviceSize::Imac => imac::MM,
+            _ => 1.0 / 75.0,
+        };
+        mm * 1000.0
+    }
+
+    /// The first display on the desk, which the keyboard and trackpad are in front of: its place,
+    /// and its units to a metre.
+    fn display_on_desk(&self) -> Option<stage::CompanionStand> {
+        use stage::PropLayout::{Desktop, DesktopImac, DesktopXdr};
+        let dh = 2.0 * self.dims.half_h;
+        if matches!(self.prop_layout(), Desktop | DesktopXdr | DesktopImac) {
+            return Some(stage::CompanionStand::new(self.primary_placement.pos_x * dh, 0.0, 0.0, 0.0, Self::units_per_metre(&self.dims)));
+        }
+        let shown = |d: &&GpuExtraDevice| d.cfg.face_cam.is_none() && d.dims.model.monitor() && !d.cfg.screen_only && !d.dims.flat;
+        self.extra_devices.iter().find(shown).map(|d| {
+            let p = self.stage_transform(self.stage_floor_y()).inverse().transform_point3(Vec3::new(d.cfg.pos_x, -d.cfg.pos_y, d.cfg.pos_z) * dh);
+            stage::CompanionStand::new(p.x, p.z, 0.0, d.cfg.yaw_deg, Self::units_per_metre(&d.dims) * d.cfg.scale)
+        })
+    }
+
+    /// Puts a baked desk's phone stand under each upright phone standing on it, and its keyboard
+    /// in front of a display.
+    fn sync_stands(&mut self) {
+        if self.baked.as_ref().is_none_or(|b| b.desk.is_none()) {
+            return;
+        }
+        let mut stands: Vec<stage::CompanionStand> = Vec::new();
+        if self.prop_layout() == stage::PropLayout::PhoneStand {
+            let x = self.primary_placement.pos_x * 2.0 * self.dims.half_h;
+            stands.push(stage::CompanionStand::new(x, 0.0, 0.0, 0.0, 1.0));
+        }
+        stands.extend(self.companion_stands());
+        let units = Self::units_per_metre(&self.dims);
+        let keys = self.display_on_desk();
+        let Some(baked) = &mut self.baked else { return };
+        let Some((mesh, desk)) = &baked.desk else { return };
+        if baked.units == units && baked.stands == stands && baked.keys == keys {
+            return;
+        }
+        let (whole, alone) = desk.laid(mesh, units, &stands, keys);
+        baked.mesh = upload_mesh(&self.device, &whole, "baked stage");
+        baked.stand_mesh = (!alone.indices.is_empty()).then(|| upload_mesh(&self.device, &alone, "baked stands"));
+        (baked.units, baked.stands, baked.keys) = (units, stands, keys);
+    }
+
+    /// Gives the engine somewhere to find baked rooms; it loads the one that fits whenever the
+    /// stage, the device or the props change.
+    pub fn set_baked_source(&mut self, source: Option<BakedSource>) {
+        self.baked_source = source;
+        self.baked_name = None;
+        self.baked = None;
+        self.sync_baked();
+    }
+
+    fn sync_baked(&mut self) {
+        let Some(source) = self.baked_source.clone() else { return };
+        let wanted = self.wanted_baked();
+        if wanted != self.baked_name {
+            self.baked_name = wanted;
+            let height = self.cfg.height;
+            self.set_baked_stage(wanted.and_then(|name| source(name, height)));
+        }
     }
 
     fn sync_stage_mesh(&mut self) {
+        self.sync_baked();
+        self.sync_stands();
         let dh = 2.0 * self.dims.half_h;
         let primary_x = self.primary_placement.pos_x * dh;
         let primary_x_milli = (primary_x * 1000.0).round() as i32;
-        let companion = self.companion_stand();
-        let key = (self.cfg.style.stage.has_mat(), self.prop_layout(), self.cfg.style.stage_prop_mask, primary_x_milli, companion);
+        let key = (self.cfg.style.stage.has_mat(), self.prop_layout(), self.cfg.style.stage_prop_mask, primary_x_milli, self.companion_stands());
         if key != self.stage_mesh_key {
-            let (mesh, lighting) = stage::build_lit(key.0, key.1, key.2, primary_x, key.4);
+            let (mesh, lighting) = stage::build_lit(key.0, key.1, key.2, primary_x, &key.4);
             self.stage_mesh = upload_mesh(&self.device, &mesh, "stage");
             self.stage_lighting = lighting;
             self.stage_mesh_key = key;
@@ -1619,9 +1827,86 @@ impl Engine {
         *guard = Some(DuoGpuMeshes { key, body, inner_screen, outer_screen });
     }
 
+    /// Draws a baked room in place of the procedural desk whenever a stage is on (None: back to the
+    /// procedural one). The room has its lighting and the device's shadow in its atlases.
+    pub fn set_baked_stage(&mut self, baked: Option<baked::BakedStage>) {
+        match baked.as_ref().and_then(|b| b.env.clone()) {
+            Some(env) => {
+                self.bind_env(&env);
+                self.baked_env = true;
+            }
+            None if self.baked_env => {
+                self.baked_env = false;
+                match self.env_custom.clone() {
+                    Some(e) => self.bind_env(&e),
+                    None => {
+                        self.env_studio = self.cfg.style.studio;
+                        self.bind_env(&envmap::studio(self.cfg.style.studio));
+                    }
+                }
+            }
+            None => {}
+        }
+        self.baked = baked.map(|b| {
+            let chains: Vec<_> = b.layers.iter().map(|l| mip_chain(b.size, b.size, l)).collect();
+            let levels = chains.first().map_or(1, |c| c.len());
+            let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("baked stage"),
+                size: wgpu::Extent3d { width: b.size, height: b.size, depth_or_array_layers: b.layers.len().max(1) as u32 },
+                mip_level_count: levels as u32,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8UnormSrgb,
+                usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+                view_formats: &[],
+            });
+            for (layer, chain) in chains.iter().enumerate() {
+                for (level, (w, h, data)) in chain.iter().enumerate() {
+                    self.queue.write_texture(
+                        wgpu::TexelCopyTextureInfo {
+                            texture: &texture,
+                            mip_level: level as u32,
+                            origin: wgpu::Origin3d { x: 0, y: 0, z: layer as u32 },
+                            aspect: wgpu::TextureAspect::All,
+                        },
+                        data,
+                        wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(*h) },
+                        wgpu::Extent3d { width: *w, height: *h, depth_or_array_layers: 1 },
+                    );
+                }
+            }
+            let view = texture.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
+            let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("baked stage"),
+                layout: &self.baked_layout,
+                entries: &[
+                    wgpu::BindGroupEntry { binding: 0, resource: wgpu::BindingResource::TextureView(&view) },
+                    wgpu::BindGroupEntry { binding: 1, resource: wgpu::BindingResource::Sampler(&self.baked_sampler) },
+                    wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(&self.shadow_map_view) },
+                    wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(&self.shadow_map_sampler) },
+                ],
+            });
+            GpuBaked {
+                mesh: upload_mesh(&self.device, &b.mesh, "baked stage"),
+                group,
+                desk: b.desk.map(|d| (b.mesh, d)),
+                units: 0.0, // (not laid out yet)
+                stands: Vec::new(),
+                keys: None,
+                stand_mesh: None,
+            }
+        });
+        self.sync_stands();
+    }
+
     /// Lights the scene with a loaded HDR environment instead of a studio (None: back to the
     /// style's studio).
     pub fn set_environment_hdr(&mut self, env: Option<std::sync::Arc<envmap::EnvMap>>) {
+        if self.baked_env {
+            // The room's own light stays bound; this one is used once the room goes.
+            self.env_custom = env;
+            return;
+        }
         match &env {
             Some(e) => self.bind_env(e),
             None => {
@@ -2299,7 +2584,7 @@ impl Engine {
         let (_, fit_h) = self.fit_halves();
         if let Some(b) = self.dims.base {
             // A laptop stands on its base: the floor is at its lowest edge.
-            return (SHADOW_PLANE_Z * k, b.front_bottom().x - 0.002);
+            return (SHADOW_PLANE_Z * k, self.group_floor().unwrap_or(b.front_bottom().x) - 0.002);
         }
         if self.stage_active() {
             // On a 3D desk stage the shadow lies directly on the tabletop (dropped by MAGSAFE_LIFT
@@ -2307,6 +2592,23 @@ impl Engine {
             return (SHADOW_PLANE_Z * k, self.stage_floor_y());
         }
         (SHADOW_PLANE_Z * k, self.fit_centre_y() - (fit_h + (FLOOR_GAP + 0.12) * k))
+    }
+
+    /// The lowest point of a group of devices (this one and those linked to it) as laid out: what
+    /// they stand on. None with one device, or on a desk, which has its own top.
+    fn group_floor(&self) -> Option<f32> {
+        let pp = self.primary_placement;
+        if self.stage_active() || pp.is_identity() {
+            return None;
+        }
+        let dh = 2.0 * self.dims.half_h;
+        let foot = |d: &mesh::PhoneDims| d.base.map_or(d.centre_y - d.half_h, |b| b.front_bottom().x);
+        self.extra_devices
+            .iter()
+            .filter(|d| d.cfg.linked && d.cfg.face_cam.is_none())
+            .map(|d| foot(&d.dims) * d.cfg.scale.clamp(0.2, 3.0) - d.cfg.pos_y * dh)
+            .reduce(f32::min)
+            .map(|lowest| lowest.min(foot(&self.dims) * pp.scale.clamp(0.2, 3.0) - pp.pos_y * dh))
     }
 
     /// Displayed-video coordinates to screen coordinates (they differ when cropped).
@@ -2941,7 +3243,12 @@ impl Engine {
         let stage_on = self.stage_active();
         let floor_gap = if stage_on { 0.002 } else { FLOOR_GAP };
         let depth_shadow = if self.cfg.style.shadow_below || self.dims.base.is_some() || stage_on {
-            (1.0 - model.w_axis.y.abs() / (0.6 * self.dims.half_h)).clamp(0.0, 1.0)
+            // (In a group, from where it stands in it, and from the ground they all share.)
+            let lifted = self.group_floor().map_or(model.w_axis.y, |floor| {
+                let foot = self.dims.base.map_or(self.dims.centre_y - self.dims.half_h, |b| b.front_bottom().x);
+                model.w_axis.y + foot * self.primary_placement.scale.clamp(0.2, 3.0) - floor
+            });
+            (1.0 - lifted.abs() / (0.6 * self.dims.half_h)).clamp(0.0, 1.0)
         } else {
             ((device_z - shadow_z) / 0.65).clamp(0.0, 1.0)
         };
@@ -2951,7 +3258,11 @@ impl Engine {
         } else if stage_on {
             self.stage_floor_y()
         } else {
-            self.dims.base.map_or(self.dims.centre_y - (self.dims.half_h + floor_gap), |b| b.front_bottom().x - 0.002)
+            match (self.group_floor(), self.dims.base) {
+                (Some(floor), base) => floor - if base.is_some() { 0.002 } else { floor_gap },
+                (None, Some(b)) => b.front_bottom().x - 0.002,
+                (None, None) => self.dims.centre_y - (self.dims.half_h + floor_gap),
+            }
         };
         let stage_model = self.stage_transform(floor_y);
         let mut stage_lighting = self.stage_lighting;
@@ -2972,6 +3283,13 @@ impl Engine {
                 _ => Vec3::new(a.sin() * 0.68, 0.76, 0.58).normalize(),
             },
         };
+        // A baked desk has its own key light.
+        let desk_light = self.baked.as_ref().filter(|_| stage_on).and_then(|b| b.desk.as_ref()).map(|(_, d)| (d.light, d.light_size));
+        let shadow_light = desk_light.map_or(shadow_light, |(way, _)| stage_model.transform_vector3(way).normalize());
+        if desk_light.is_some() {
+            // (Only the devices' own: the props' are in the picture.)
+            stage_lighting.contacts[..7].fill(Default::default());
+        }
         let shadow_center = Vec3::new(0.0, floor_y + 0.65, -0.45);
         let shadow_eye = shadow_center + shadow_light * 9.0;
         let shadow_up = if shadow_light.y.abs() > 0.95 { Vec3::Z } else { Vec3::Y };
@@ -3079,13 +3397,18 @@ impl Engine {
             censor_params: [censor_count as f32, 0.025, 0.0, 0.0],
             touch_params: [r0, self.indicator_radius, visible.len() as f32, 0.0],
             ripple_color: lin4(ripple_rgb),
-            env: [
-                self.cfg.style.env_intensity.clamp(0.0, 8.0)
-                    * room,
-                self.cfg.style.env_yaw_deg.to_radians(),
-                a,
-                if self.env_custom.is_some() { 0.0 } else { 1.0 },
-            ],
+            // A baked room's light is fixed to the room: never turned with the light angle or
+            // tinted by the background.
+            env: if self.baked_env {
+                [self.cfg.style.env_intensity.clamp(0.0, 8.0) * room, 0.0, 0.0, 0.0]
+            } else {
+                [
+                    self.cfg.style.env_intensity.clamp(0.0, 8.0) * room,
+                    self.cfg.style.env_yaw_deg.to_radians(),
+                    a,
+                    if self.env_custom.is_some() { 0.0 } else { 1.0 },
+                ]
+            },
             inv_view_proj: view_proj.inverse().to_cols_array_2d(),
             inv_model: model.inverse().to_cols_array_2d(),
             // Camera keyframes can pull focus and add blur during a move.
@@ -3190,18 +3513,22 @@ impl Engine {
             ],
             lid: lid.0,
             lid_slide: lid.1,
-            env_bg: [
-                if st.env_background { 1.0 } else { 0.0 },
-                st.env_pitch_deg.clamp(-90.0, 90.0).to_radians(),
-                st.env_contrast.clamp(0.25, 4.0),
-                room,
-            ],
+            env_bg: if self.baked_env {
+                [0.0, 0.0, 1.0, room]
+            } else {
+                [
+                    if st.env_background { 1.0 } else { 0.0 },
+                    st.env_pitch_deg.clamp(-90.0, 90.0).to_radians(),
+                    st.env_contrast.clamp(0.25, 4.0),
+                    room,
+                ]
+            },
             stage_model: stage_model.to_cols_array_2d(),
             stage: [
                 if stage_on { st.stage.code() } else { 0.0 },
                 stage::WALL_Z,
                 st.stage_mood.code(),
-                0.0,
+                desk_light.map_or(0.0, |(_, size)| size),
             ],
             stage_lighting,
             light_vp: light_vp.to_cols_array_2d(),
@@ -3474,7 +3801,20 @@ impl Engine {
         output: &wgpu::TextureView,
     ) -> wgpu::SubmissionIndex {
         let write_all_globals = |ti: f64| {
-            let (primary, group, vp, cam, target) = self.scene_state_at(ti);
+            let (mut primary, group, vp, cam, target) = self.scene_state_at(ti);
+            if primary.stage[3] > 0.0 {
+                // What the other devices keep from a baked desk right under them.
+                let on_desk = Mat4::from_cols_array_2d(&primary.stage_model).inverse();
+                let feet = self.extra_devices.iter().filter(|d| d.cfg.is_active(ti) && d.cfg.face_cam.is_none() && !d.cfg.screen_only && !d.dims.flat);
+                for (slot, dev) in feet.take(4).enumerate() {
+                    let model = self.extra_globals_at(dev, ti, &primary, group, vp, cam, target).model;
+                    primary.stage_lighting.contacts[slot] = stage::device_contact(&dev.dims, on_desk * Mat4::from_cols_array_2d(&model), 1.0);
+                }
+                let stands = self.baked.as_ref().map_or(&[][..], |b| &b.stands);
+                for (slot, s) in stands.iter().take(3).enumerate() {
+                    primary.stage_lighting.contacts[4 + slot] = s.contact();
+                }
+            }
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&primary));
             self.sync_hand(ti);
             self.write_lights(&primary, cam, target, ti);
@@ -3552,6 +3892,7 @@ impl Engine {
                     video: &self.video_layout,
                     hand: &self.hand_layout,
                     shadow_map: &self.shadow_map_layout,
+                    baked: &self.baked_layout,
                     msaa: self.cfg.msaa,
                 })
             })
@@ -3732,9 +4073,16 @@ impl Engine {
             });
             pass.set_pipeline(&self.shadow_stage_pipe);
             pass.set_bind_group(0, &self.globals_bg, &[]);
-            pass.set_vertex_buffer(0, self.stage_mesh.vertices.slice(..));
-            pass.set_index_buffer(self.stage_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.stage_mesh.count, 0, 0..1);
+            // (Of a baked room, only what follows the devices: the rest has its shadows already.)
+            let casting = match &self.baked {
+                Some(b) => b.stand_mesh.as_ref(),
+                None => Some(&self.stage_mesh),
+            };
+            if let Some(mesh) = casting {
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.count, 0, 0..1);
+            }
 
             pass.set_pipeline(&self.shadow_device_pipe);
             let draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
@@ -3773,8 +4121,15 @@ impl Engine {
                     pass.draw_indexed(0..mesh.count, 0, 0..1);
                 };
                 if self.stage_active() {
-                    pass.set_pipeline(&lit.cast_stage);
-                    draw(pass, &self.globals_bg, &self.stage_mesh);
+                    // (Of a baked room, only what follows the devices, as in its own shadow map.)
+                    let casting = match &self.baked {
+                        Some(b) => b.stand_mesh.as_ref(),
+                        None => Some(&self.stage_mesh),
+                    };
+                    if let Some(mesh) = casting {
+                        pass.set_pipeline(&lit.cast_stage);
+                        draw(pass, &self.globals_bg, mesh);
+                    }
                 }
                 pass.set_pipeline(&lit.cast_device);
                 if draw_primary {
@@ -3826,11 +4181,12 @@ impl Engine {
                     multiview_mask: None,
                 });
                 if stage_on {
+                    let mesh = self.baked.as_ref().map_or(&self.stage_mesh, |b| &b.mesh);
                     pass.set_pipeline(&self.stage_depth_pipe);
                     pass.set_bind_group(0, &self.globals_bg, &[]);
-                    pass.set_vertex_buffer(0, self.stage_mesh.vertices.slice(..));
-                    pass.set_index_buffer(self.stage_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                    pass.draw_indexed(0..self.stage_mesh.count, 0, 0..1);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.count, 0, 0..1);
                 }
                 pass.set_pipeline(&self.depth_pipe);
                 let draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
@@ -3924,13 +4280,17 @@ impl Engine {
             pass.draw(0..3, 0..1);
 
             if self.stage_active() {
-                pass.set_pipeline(stage_pipe);
+                let (pipe, group, mesh) = match &self.baked {
+                    Some(b) => (lit.map_or(&self.baked_pipe, |l| &l.baked), &b.group, &b.mesh),
+                    None => (stage_pipe, &self.shadow_map_bg, &self.stage_mesh),
+                };
+                pass.set_pipeline(pipe);
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_bind_group(1, &video_bg, &[]);
-                pass.set_bind_group(2, &self.shadow_map_bg, &[]);
-                pass.set_vertex_buffer(0, self.stage_mesh.vertices.slice(..));
-                pass.set_index_buffer(self.stage_mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
-                pass.draw_indexed(0..self.stage_mesh.count, 0, 0..1);
+                pass.set_bind_group(2, group, &[]);
+                pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                pass.draw_indexed(0..mesh.count, 0, 0..1);
             }
 
             let draw_overlays = |pass: &mut wgpu::RenderPass, depth: Depth| {

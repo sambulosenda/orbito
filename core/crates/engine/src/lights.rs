@@ -272,6 +272,8 @@ pub(crate) struct Lights {
     pub screen: wgpu::RenderPipeline,
     pub hand: wgpu::RenderPipeline,
     pub stage: wgpu::RenderPipeline,
+    /// A baked room, in place of the drawn desk.
+    pub baked: wgpu::RenderPipeline,
 }
 
 pub(crate) struct Layouts<'a> {
@@ -280,6 +282,7 @@ pub(crate) struct Layouts<'a> {
     pub video: &'a wgpu::BindGroupLayout,
     pub hand: &'a wgpu::BindGroupLayout,
     pub shadow_map: &'a wgpu::BindGroupLayout,
+    pub baked: &'a wgpu::BindGroupLayout,
     pub msaa: u32,
 }
 
@@ -438,6 +441,7 @@ impl Lights {
         let scene = layout(&[Some(l.globals), Some(l.video), None, Some(&set_layout)]);
         let skin = layout(&[Some(l.globals), Some(l.hand), None, Some(&set_layout)]);
         let desk = layout(&[Some(l.globals), Some(l.video), Some(l.shadow_map), Some(&set_layout)]);
+        let room = layout(&[Some(l.globals), Some(l.video), Some(l.baked), Some(&set_layout)]);
         Self {
             cast_device: cast("vs_cast_device"),
             cast_hand: cast("vs_cast_hand"),
@@ -448,6 +452,7 @@ impl Lights {
             screen: draw(&scene, "vs_phone", "fs_screen_lit", true, None, true, LessEqual, None),
             hand: draw(&skin, "vs_hand", "fs_hand_lit", true, None, true, Less, None),
             stage: draw(&desk, "vs_stage", "fs_stage_lit", true, None, true, Less, Some(wgpu::Face::Back)),
+            baked: draw(&room, "vs_stage", "fs_baked_lit", true, None, true, Less, None),
             set,
             each,
             layers,

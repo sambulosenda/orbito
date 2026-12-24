@@ -959,4 +959,94 @@ mod focus_tests {
         assert!(rgba[top + 1] > 170 && rgba[top] < 60, "top shows green chrome bar: {:?}", &rgba[top..top + 4]);
         assert!(rgba[bot] > 170 && rgba[bot + 1] < 60, "bottom shows inset red video: {:?}", &rgba[bot..bot + 4]);
     }
+
+    #[test]
+    fn a_baked_desk_follows_the_devices_on_it() {
+        // A room of one triangle, a metre wide, a stand of one and a keyboard of one.
+        let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };
+        let room = move || baked::BakedStage {
+            mesh: mesh::Mesh { vertices: vec![point(0.0), point(0.5), point(1.0), point(0.0), point(0.1), point(0.2)], indices: vec![0, 1, 2, 3, 4, 5, 3, 4, 5] },
+            size: 4,
+            layers: vec![vec![200; 4 * 4 * 4]],
+            env: None,
+            desk: Some(baked::Desk { stand_from: 3, keys_from: 6, light: glam::Vec3::Y, light_size: 0.1 }),
+        };
+        let mut cfg = EngineConfig::new(320, 180, 1.6);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        cfg.style.stage = stage::Stage::Walnut;
+        cfg.style.stage_props = true;
+        cfg.style.stage_prop_mask = stage::PROP_ALL;
+        cfg.style.device_size = mesh::DeviceSize::Laptop;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        engine.set_baked_source(Some(std::sync::Arc::new(move |name: &str, _| (name == "walnut-desk").then(&room))));
+        let laid = |e: &Engine| e.baked.as_ref().map(|b| (b.units, b.stands.len(), b.mesh.count, b.stand_mesh.is_some()));
+        let laptop = laid(&engine).expect("a laptop takes the whole desk");
+        assert!((laptop.0 - 9.43).abs() < 0.2, "a 212 mm lid is 2 units: {}", laptop.0);
+        assert_eq!((laptop.1, laptop.2, laptop.3), (0, 3, false));
+
+        // Every phone beside it gets a stand, not only the first.
+        let phone = |x: f32| ExtraDeviceConfig {
+            screen_aspect: 0.46,
+            input_quarter_turns: 0,
+            crop: [0.0, 0.0, 1.0, 1.0],
+            start: 0.0,
+            end: 5.0,
+            pos_x: x,
+            pos_y: 0.0,
+            pos_z: -0.1,
+            scale: 0.9,
+            yaw_deg: -15.0,
+            pitch_deg: 0.0,
+            roll_deg: 0.0,
+            device_model: None,
+            device_color: mesh::DeviceColor::Black,
+            device_size: mesh::DeviceSize::Pro, watch_band: Default::default(),
+            device_logo: false,
+            flat: false,
+            screen_only: false,
+            screen_corner: 0.02,
+            clay: false,
+            clay_color: [0.9, 0.9, 0.9],
+            custom_finish: false,
+            custom_finish_color: [0.54, 0.545, 0.56],
+            hide_notch: false,
+            corner_radius: 0.65,
+            linked: true,
+            preset: Preset::Static,
+            motion_speed: 1.0,
+            motion_bounce: 0.5,
+            enter: None,
+            leave: None,
+            rotation_markers: Vec::new(),
+            censors: Vec::new(),
+            touches: Vec::new(),
+            touch_offset: 0.0,
+            indicator_radius: 0.03,
+            ripple_size: 0.0,
+            ripple_color: [1.0, 1.0, 1.0],
+            ripple_auto_color: true,
+            hide_indicators: false,
+            device_moves: Vec::new(),
+            face_cam: None,
+            motion_start: None,
+        };
+        engine.set_extra_devices(vec![phone(0.9), phone(1.3)]);
+        assert_eq!(laid(&engine).map(|l| (l.1, l.2, l.3)), Some((2, 9, true)));
+
+        // Another device on the same desk: the room keeps its real size beside it.
+        let mut style = engine.cfg.style.clone();
+        style.device_size = mesh::DeviceSize::Monitor;
+        engine.set_style(style.clone());
+        let monitor = laid(&engine).expect("so does a display");
+        assert!((monitor.0 - 2000.0 / 478.0).abs() < 1e-3, "{}", monitor.0);
+        assert_eq!((monitor.1, monitor.2), (2, 12), "with its keyboard in front of it");
+
+        // It draws, and a prop switched off goes back to the drawn desk.
+        let grey = engine.texture_from_rgba(8, 5, &[128; 8 * 5 * 4]).create_view(&Default::default());
+        engine.render_to_rgba(1.0, &grey);
+        style.stage_prop_mask &= !stage::PROP_PERIPHERALS;
+        engine.set_style(style);
+        assert!(laid(&engine).is_none());
+    }
 }

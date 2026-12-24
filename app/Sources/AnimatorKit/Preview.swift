@@ -92,6 +92,8 @@ public final class PreviewController {
     public private(set) var extraDeviceNames: [UUID: String] = [:]
     /// Media lengths of loaded extra device tracks.
     public private(set) var extraMediaDurations: [UUID: Double] = [:]
+    /// Each extra device's recording's width over its height, once loaded.
+    public var extraMediaAspects: [UUID: Float] { extraStates.mapValues(\.media.displayAspect) }
     /// World-space offset & scale of the primary device in multi-device scenes.
     private var primaryPlacement = PrimaryPlacement()
     /// Mid-clip rotation markers on the primary device.

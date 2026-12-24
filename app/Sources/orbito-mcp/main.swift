@@ -452,7 +452,7 @@ let toolDefinitions: [[String: Any]] = [
                 "path": ["type": "string", "description": "add: absolute path of a recording or screenshot."],
                 "paths": ["type": "array", "items": ["type": "string"], "description": "add: several files (with after: played one after another)."],
                 "after": ["type": "string", "description": "add: a clip id: the files play on that device after its last clip."],
-                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence", "ecosystemDesk"], "description": "add, layout: how the devices are arranged (ecosystemDesk pairs a desktop/laptop with a companion phone on a MagSafe stand on a 3D desk)."],
+                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence", "ecosystemDesk"], "description": "add, layout: how the devices are arranged at real sizes, no screen covered, inside the frame (ecosystemDesk stands them on a 3D desk, a phone on its MagSafe stand; on a desk every layout but sequence does)."],
                 "x": ["type": "number"], "y": ["type": "number"], "z": ["type": "number"],
                 "scale": ["type": "number", "description": "Size against Device 1 (0.9 is a little smaller)."],
                 "yaw": ["type": "number", "description": "set: the device's turn, degrees. move: degrees to turn to."],
@@ -2004,14 +2004,19 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                     let eurl = URL(fileURLWithPath: ep)
                     if let em = try? await MediaInput.load(eurl) {
                         var tr = DeviceTrack(url: eurl, duration: em.duration, start: 0)
-                        if let epx = try? await em.pixelSize() { tr.deviceSize = .matching(pixels: epx) }
+                        tr.mediaAspect = em.displayAspect
+                        if let epx = try? await em.pixelSize() { tr.deviceSize = .hardware(pixels: epx) }
                         extraTracks.append(tr)
                     }
                 }
                 if !extraTracks.isEmpty {
                     let layout = (args["layout"] as? String).flatMap(MultiDeviceLayout.init(rawValue:)) ?? .angledPair
+                    // Beside other devices a Mac's screen is on a Mac.
+                    if style.screenOnly { (style.screenOnly, style.deviceSize) = (false, .hardware(pixels: px)) }
+                    let frame = aspect.size(.hd1080, custom: customSize)
                     primaryVisibleEnd = layout.apply(primaryDuration: media.duration, primaryStyle: &style,
-                                                     primaryPlacement: &primaryPlacement, tracks: &extraTracks)
+                                                     primaryPlacement: &primaryPlacement, tracks: &extraTracks,
+                                                     frame: Float(frame.width) / Float(max(1, frame.height)), primaryAspect: media.displayAspect)
                 }
             }
             var titles: [Title] = []
@@ -2222,15 +2227,22 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                     }
                     let em = try await MediaInput.load(eurl)
                     var tr = DeviceTrack(url: eurl, duration: em.duration, start: 0)
-                    tr.deviceSize = .matching(pixels: try await em.pixelSize())
+                    tr.mediaAspect = em.displayAspect
+                    tr.deviceSize = .hardware(pixels: try await em.pixelSize())
                     tracks.append(tr)
                 }
                 let layout = (args["layout"] as? String).flatMap(MultiDeviceLayout.init(rawValue:)) ?? .angledPair
+                // Beside other devices a Mac's screen is on a Mac.
+                if options.style.screenOnly { (options.style.screenOnly, options.style.deviceSize) = (false, .hardware(pixels: px)) }
+                let frame = options.aspect.size(.hd1080, custom: options.customSize)
+                let shown = options.crop.rect
                 options.primaryVisibleEnd = layout.apply(
                     primaryDuration: media.duration,
                     primaryStyle: &options.style,
                     primaryPlacement: &options.primaryPlacement,
-                    tracks: &tracks
+                    tracks: &tracks,
+                    frame: Float(frame.width) / Float(max(1, frame.height)),
+                    primaryAspect: media.displayAspect * shown[2] / max(shown[3], 1e-3)
                 )
                 options.extraTracks = tracks
             }

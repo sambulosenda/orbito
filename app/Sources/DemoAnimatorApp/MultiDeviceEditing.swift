@@ -255,7 +255,8 @@ extension AppModel {
         var track = DeviceTrack(url: url, duration: info.duration, start: 0)
         if let loaded = try? await MediaInput.load(url, stillDuration: info.duration),
            let px = try? await loaded.pixelSize() {
-            track.deviceSize = DeviceSize.isComputerScreen(pixels: px) ? DeviceSize.laptop(pixels: px) : .matching(pixels: px)
+            track.mediaAspect = loaded.displayAspect
+            track.deviceSize = .hardware(pixels: px)
         }
         let colors = track.deviceSize.hasOwnFinishes ? track.deviceSize.colors : [.black, .silver, .burgundy, .glacier]
         track.deviceColor = colors[index % colors.count]
@@ -299,7 +300,9 @@ extension AppModel {
         // Devices only: a face cam keeps its corner. One per row: the rest of a row follow its first.
         var tracks = deviceTracks.filter { $0.lane == nil }
         let primaryDur = preview.primaryDuration > 0 ? preview.primaryDuration : preview.duration
-        let visibleEnd = layout.apply(primaryDuration: primaryDur, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks)
+        fillAspects(&tracks)
+        let visibleEnd = layout.apply(primaryDuration: primaryDur, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks,
+                                      frame: frameAspect, primaryAspect: shownAspect)
         style = s
         primaryPlacement = p
         primaryVisibleEnd = visibleEnd
@@ -307,6 +310,46 @@ extension AppModel {
         activeLayout = layout
         // The Sequence handoff slides Device 1 out at `primaryVisibleEnd` by itself (see
         // MultiDeviceLayout.handoffTransition); the video's own Leave stays the user's choice.
+    }
+
+    /// The output's width over its height.
+    var frameAspect: Float { frameAspect(of: aspect) }
+
+    private func frameAspect(of shape: OutputAspect) -> Float {
+        let size = shape.size(.hd1080, custom: customSize)
+        return Float(size.width) / Float(max(1, size.height))
+    }
+
+    /// The main recording's width over its height, as cropped.
+    var shownAspect: Float? {
+        guard input != nil else { return nil }
+        let r = crop.rect
+        return preview.displayAspect * r[2] / max(r[3], 1e-3)
+    }
+
+    /// Tracks from a project saved before they kept their recording's shape take it from the
+    /// recording the preview has loaded.
+    private func fillAspects(_ tracks: inout [DeviceTrack]) {
+        for i in tracks.indices where tracks[i].mediaAspect == nil { tracks[i].mediaAspect = preview.extraMediaAspects[tracks[i].id] }
+    }
+
+    /// The layout the devices still stand in, as it arranges them in `shape`: nil once one of
+    /// them has been moved, turned or resized by hand.
+    func standingLayout(in shape: OutputAspect) -> MultiDeviceLayout? {
+        let rows = deviceTracks.filter { $0.lane == nil }
+        guard !rows.isEmpty, input != nil else { return nil }
+        let known = activeLayout.map { [$0] } ?? MultiDeviceLayout.allCases
+        return known.first { layout in
+            guard layout != .sequence, layout != .ecosystemDesk || style.stage != .none else { return false }
+            var (s, p, tracks) = (style, primaryPlacement, rows)
+            fillAspects(&tracks)
+            layout.apply(primaryDuration: preview.primaryDuration, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks,
+                         frame: frameAspect(of: shape), primaryAspect: shownAspect)
+            func near(_ a: [Float], _ b: [Float]) -> Bool { zip(a, b).allSatisfy { abs($0 - $1) < 0.004 } }
+            return near([p.posX, p.posY, p.posZ, p.scale], [primaryPlacement.posX, primaryPlacement.posY, primaryPlacement.posZ, primaryPlacement.scale])
+                && near([s.deviceX, s.deviceY, s.deviceRollDeg], [style.deviceX, style.deviceY, style.deviceRollDeg])
+                && zip(tracks, rows).allSatisfy { near([$0.posX, $0.posY, $0.posZ, $0.scale, $0.rollDeg], [$1.posX, $1.posY, $1.posZ, $1.scale, $1.rollDeg]) }
+        }
     }
 
     func duplicateDeviceTrack(_ id: UUID) {

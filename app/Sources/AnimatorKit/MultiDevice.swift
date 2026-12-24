@@ -269,6 +269,15 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     public var lane: UUID? = nil
     /// Drawn as a face cam rather than on a device (nil: a device).
     public var face: FaceCam? = nil
+    /// Its recording's width over its height (nil: a track saved before this was kept), which
+    /// says how wide its device is: an arrangement needs it before the recording has loaded.
+    public var mediaAspect: Float? = nil
+
+    /// The room its device takes up beside others.
+    public var footprint: DeviceFootprint {
+        let r = crop.rect
+        return DeviceFootprint(size: deviceSize, aspect: mediaAspect.map { $0 * r[2] / max(r[3], 1e-3) }, flat: flat, screenOnly: screenOnly ?? false)
+    }
 
     /// A face cam, not a device in the scene.
     public var isFaceCam: Bool { face != nil }
@@ -394,116 +403,73 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
         switch self {
         case .angledPair: return "Devices angled inward toward each other as a linked hero pair"
         case .sideBySide: return "Devices evenly spaced side by side, facing forward"
-        case .heroAndSupport: return "Primary device large in front; extra devices tucked behind to the right"
-        case .fan: return "Devices fanned in a 3D arc with depth stagger"
+        case .heroAndSupport: return "Primary device large, the others standing at its right side"
+        case .fan: return "The largest device in the middle, the others leaning out on either side"
         case .sequence: return "Play each device one after another in the centre with smooth transitions"
-        case .ecosystemDesk: return "Studio Display or MacBook on a 3D desk paired with an iPhone on a MagSafe stand"
+        case .ecosystemDesk: return "Your devices together on a 3D desk, a phone on its MagSafe stand"
         }
     }
 
-    /// Arranges the primary device and `tracks` into this composition.
+    /// Arranges the primary device and `tracks` into this composition: at their real sizes against
+    /// each other, on one ground, every screen in view, inside the frame (see `DeviceArranger`).
+    /// `frame`: the output's width over its height. `primaryAspect`: the main recording's, as shown
+    /// (nil: its device's own).
     /// Returns the optional `primaryVisibleEnd` (set only for `.sequence`).
     @discardableResult
     public func apply(
         primaryDuration: Double,
         primaryStyle: inout Style,
         primaryPlacement: inout PrimaryPlacement,
-        tracks: inout [DeviceTrack]
+        tracks: inout [DeviceTrack],
+        frame: Float = 16.0 / 9,
+        primaryAspect: Float? = nil
     ) -> Double? {
         guard !tracks.isEmpty else {
             primaryPlacement = PrimaryPlacement()
             return nil
         }
-        let total = tracks.count + 1
         // Reset lens-shift offset so the shared camera centers the whole composition.
         primaryStyle.deviceX = 0
         primaryStyle.deviceY = 0
         primaryStyle.devicePitchDeg = 0
         primaryStyle.deviceRollDeg = 0
 
+        /// Stands each device where the arranger has it, all of them linked and there throughout.
+        func place(_ spots: [DeviceSpot]) {
+            let lead = spots[0]
+            primaryPlacement = PrimaryPlacement(posX: lead.x, posY: lead.y, posZ: lead.z, scale: lead.scale)
+            primaryStyle.deviceYawDeg = lead.yaw
+            primaryStyle.deviceRollDeg = lead.roll
+            for (i, s) in zip(tracks.indices, spots.dropFirst()) {
+                (tracks[i].posX, tracks[i].posY, tracks[i].posZ, tracks[i].scale) = (s.x, s.y, s.z, s.scale)
+                (tracks[i].yawDeg, tracks[i].pitchDeg, tracks[i].rollDeg) = (s.yaw, 0, s.roll)
+                tracks[i].linked = true
+                tracks[i].start = 0
+                tracks[i].enter = nil
+                tracks[i].leave = nil
+            }
+        }
+        let arranger = Self.arranger(primaryStyle: primaryStyle, primaryAspect: primaryAspect, tracks: tracks, frame: frame)
+        // A desk is built around the first device, which can't leave it or change size: whatever
+        // the layout, the others stand on the desk beside it.
+        let onDesk = self == .ecosystemDesk || primaryStyle.stage != .none
+
         switch self {
-        case .sideBySide:
-            let spacing: Float = total == 2 ? 0.66 : 0.56
-            let scale: Float = total == 2 ? 0.88 : max(0.62, 0.92 - Float(total - 2) * 0.12)
-            let startX = -spacing * Float(total - 1) / 2
-            primaryPlacement = PrimaryPlacement(posX: startX, posY: 0, posZ: 0, scale: scale)
-            primaryStyle.deviceYawDeg = 0
-            for i in tracks.indices {
-                tracks[i].posX = startX + spacing * Float(i + 1)
-                tracks[i].posY = 0
-                tracks[i].posZ = 0
-                tracks[i].scale = scale
-                tracks[i].yawDeg = 0
-                tracks[i].pitchDeg = 0
-                tracks[i].rollDeg = 0
-                tracks[i].linked = true
-                tracks[i].start = 0
-                tracks[i].enter = nil
-                tracks[i].leave = nil
+        case .sideBySide, .angledPair, .heroAndSupport, .fan, .ecosystemDesk:
+            if onDesk {
+                if primaryStyle.stage == .none { primaryStyle.stage = .walnut }
+                primaryStyle.stageProps = true
+                primaryStyle.stagePropMask |= StageProp.peripherals.rawValue
+                let desk = arranger.desk()
+                primaryStyle.deviceScale = desk.fill
+                place(desk.spots)
+                return nil
             }
-            return nil
-
-        case .angledPair:
-            let spacing: Float = total == 2 ? 0.64 : 0.54
-            let scale: Float = total == 2 ? 0.9 : max(0.64, 0.92 - Float(total - 2) * 0.12)
-            let startX = -spacing * Float(total - 1) / 2
-            primaryPlacement = PrimaryPlacement(posX: startX, posY: 0, posZ: 0.04, scale: scale)
-            primaryStyle.deviceYawDeg = 18
-            for i in tracks.indices {
-                let frac = Float(i + 1) / Float(max(1, total - 1)) // 0..1
-                tracks[i].posX = startX + spacing * Float(i + 1)
-                tracks[i].posY = 0
-                tracks[i].posZ = 0.04
-                tracks[i].scale = scale
-                tracks[i].yawDeg = 18 - 36 * frac
-                tracks[i].pitchDeg = 0
-                tracks[i].rollDeg = 0
-                tracks[i].linked = true
-                tracks[i].start = 0
-                tracks[i].enter = nil
-                tracks[i].leave = nil
-            }
-            return nil
-
-        case .heroAndSupport:
-            primaryPlacement = PrimaryPlacement(posX: -0.22, posY: 0, posZ: 0.16, scale: 0.94)
-            primaryStyle.deviceYawDeg = 12
-            for i in tracks.indices {
-                let step = Float(i)
-                tracks[i].posX = 0.30 + step * 0.24
-                tracks[i].posY = 0.02 + step * 0.02
-                tracks[i].posZ = -0.18 - step * 0.14
-                tracks[i].scale = max(0.65, 0.84 - step * 0.06)
-                tracks[i].yawDeg = -16 - step * 4
-                tracks[i].pitchDeg = 0
-                tracks[i].rollDeg = 0
-                tracks[i].linked = true
-                tracks[i].start = 0
-                tracks[i].enter = nil
-                tracks[i].leave = nil
-            }
-            return nil
-
-        case .fan:
-            let scale: Float = total == 2 ? 0.88 : max(0.66, 0.9 - Float(total - 2) * 0.1)
-            let mid = Float(total - 1) / 2
-            let d0 = -mid
-            primaryPlacement = PrimaryPlacement(posX: d0 * 0.42, posY: abs(d0) * 0.04, posZ: -abs(d0) * 0.14, scale: scale)
-            primaryStyle.deviceYawDeg = -d0 * 14
-            primaryStyle.deviceRollDeg = d0 * 7
-            for i in tracks.indices {
-                let d = Float(i + 1) - mid
-                tracks[i].posX = d * 0.42
-                tracks[i].posY = abs(d) * 0.04
-                tracks[i].posZ = -abs(d) * 0.14
-                tracks[i].scale = scale
-                tracks[i].yawDeg = -d * 14
-                tracks[i].pitchDeg = 0
-                tracks[i].rollDeg = d * 7
-                tracks[i].linked = true
-                tracks[i].start = 0
-                tracks[i].enter = nil
-                tracks[i].leave = nil
+            switch self {
+            case .sideBySide: place(arranger.row(turn: 0))
+            case .heroAndSupport: place(arranger.hero())
+            case .fan: place(arranger.fan())
+            default: place(arranger.row(turn: 18))
             }
             return nil
 
@@ -526,33 +492,15 @@ public enum MultiDeviceLayout: String, CaseIterable, Identifiable, Sendable {
                 cursor += tracks[i].duration
             }
             return primaryDuration
-
-        case .ecosystemDesk:
-            // Seat the primary Studio Display / MacBook cleanly on the 3D desk (scale 1.0, posY 0 so
-            // its base stays flush at floor_y) and dock the companion phone on its auto-generated
-            // machined aluminium MagSafe stand to the right!
-            if primaryStyle.stage == .none { primaryStyle.stage = .walnut }
-            primaryStyle.stageProps = true
-            primaryStyle.stagePropMask |= StageProp.peripherals.rawValue
-            primaryPlacement = PrimaryPlacement(posX: -0.15, posY: 0, posZ: 0, scale: 1.0)
-            primaryStyle.deviceYawDeg = 0
-            let companionY: Float = primaryStyle.deviceSize.isLaptop ? 0.17 : 0.264
-            for i in tracks.indices {
-                let step = Float(i)
-                tracks[i].posX = 0.80 + step * 0.28
-                tracks[i].posY = companionY
-                tracks[i].posZ = 0.14 - step * 0.18
-                tracks[i].scale = max(0.46, 0.56 - step * 0.04)
-                tracks[i].yawDeg = -18 - step * 4
-                tracks[i].pitchDeg = 0
-                tracks[i].rollDeg = 0
-                tracks[i].linked = true
-                tracks[i].start = 0
-                tracks[i].enter = nil
-                tracks[i].leave = nil
-            }
-            return nil
         }
+    }
+
+    /// The devices of a project as an arrangement sees them, the primary first.
+    public static func arranger(primaryStyle: Style, primaryAspect: Float?, tracks: [DeviceTrack], frame: Float) -> DeviceArranger {
+        let custom = !primaryStyle.deviceModel.isEmpty
+        let lead = DeviceFootprint(size: custom ? .pro : primaryStyle.deviceSize, aspect: primaryAspect, flat: primaryStyle.flat,
+                                   screenOnly: primaryStyle.screenOnly, duoPose: primaryStyle.duoPose)
+        return DeviceArranger(devices: [lead] + tracks.map(\.footprint), frame: frame, fill: primaryStyle.deviceScale)
     }
 }
 

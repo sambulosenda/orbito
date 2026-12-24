@@ -15,6 +15,15 @@ import SwiftUI
     var colours: [URL: Rgb?] = [:]
 }
 
+/// Where the camera finds each of two devices on a desk, for a shot of it alone.
+struct DeskPair: Equatable {
+    struct CloseUp: Equatable {
+        var panX: Float = 0, panY: Float = 0, zoom: Float = 1.3, focus: Float = 0
+    }
+    var main = CloseUp(panX: -0.1)
+    var second = CloseUp(panX: 0.78, panY: 0.145, zoom: 1.54, focus: -0.14)
+}
+
 struct Template: Identifiable {
     let name: String
     let summary: String
@@ -90,7 +99,8 @@ struct Template: Identifiable {
 
         /// CameraShot times are relative to the trimmed output. One continuous move for
         /// very short clips, then a brief sequence, then the full set of shots.
-        func shots(length span: Double) -> [CameraShot] {
+        /// `pair`: where the camera finds each of two devices on the desk (`.ecosystemDesk`).
+        func shots(length span: Double, pair: DeskPair? = nil) -> [CameraShot] {
             guard span > 0 else { return [] }
             func key(_ at: Double, yaw: Float, pitch: Float, zoom: Float, panX: Float = 0, panY: Float = 0,
                      lens: Float = 50, blur: Float = 0, easing: CameraEasing = .easeInOut) -> CameraKeyframe {
@@ -108,11 +118,14 @@ struct Template: Identifiable {
                 k.lens = lens
                 // The scene already supplies optical blur. Keep UI text and keys readable.
                 k.blur = blur * (0.72 - 0.44 * wide)
-                if self == .ecosystemDesk && panX > 0.5 {
-                    // The dock sits 0.14 device heights in front of the display.
-                    k.focus = -0.15
-                }
                 k.easing = easing
+                return k
+            }
+            /// One device of the pair by itself, `closer` than its close-up.
+            func on(_ shot: DeskPair.CloseUp, _ at: Double, yaw: Float, pitch: Float, closer: Float,
+                    lens: Float, blur: Float, easing: CameraEasing) -> CameraKeyframe {
+                var k = key(at, yaw: yaw, pitch: pitch, zoom: shot.zoom * closer, lens: lens, blur: blur, easing: easing)
+                (k.panX, k.panY, k.focus) = (shot.panX, shot.panY, shot.focus)
                 return k
             }
             func cut(_ f0: Double, _ f1: Double, _ keys: [CameraKeyframe]) -> CameraShot {
@@ -354,6 +367,7 @@ struct Template: Identifiable {
                     ]),
                 ]
             case .ecosystemDesk:
+                let pair = pair ?? DeskPair()
                 // Signature paired Ecosystem Desk 5-shot editorial film:
                 // 1) Wide establish across desktop + companion iPhone on MagSafe stand
                 // 2) Telephoto close-up on the main desktop screen (left)
@@ -369,8 +383,8 @@ struct Template: Identifiable {
                         // Give the phone its own shot. A fast pull across both screens
                         // on short timelines made the recording difficult to follow.
                         cut(0.48, 0.72, [
-                            key(0.0, yaw: -18, pitch: 6, zoom: 1.24, panX: 0.78, panY: 0.145, lens: 66, blur: 0.10, easing: .easeInOut),
-                            key(1.0, yaw: -14, pitch: 6, zoom: 1.25, panX: 0.77, panY: 0.145, lens: 66, blur: 0.09),
+                            on(pair.second, 0.0, yaw: -18, pitch: 6, closer: 0.94, lens: 66, blur: 0.10, easing: .easeInOut),
+                            on(pair.second, 1.0, yaw: -14, pitch: 6, closer: 0.96, lens: 66, blur: 0.09, easing: .easeInOut),
                         ]),
                         cut(0.72, 1.00, [
                             key(0.0, yaw: -10, pitch: 8, zoom: 0.97, panX: 0.04, panY: 0.02, lens: 48, blur: 0.06, easing: .easeOut),
@@ -384,12 +398,12 @@ struct Template: Identifiable {
                         key(1.0, yaw: -10, pitch: 9, zoom: 0.98, panX: 0.02, panY: 0.02, lens: 45, blur: 0.09, easing: .linear),
                     ]),
                     cut(0.24, 0.50, [
-                        key(0.0, yaw: 10, pitch: 4, zoom: 1.42, panX: -0.10, panY: -0.04, lens: 64, blur: 0.16, easing: .easeInOut),
-                        key(1.0, yaw: 2, pitch: 4, zoom: 1.32, panX: -0.05, panY: -0.03, lens: 62, blur: 0.13, easing: .linear),
+                        on(pair.main, 0.0, yaw: 10, pitch: 4, closer: 1.08, lens: 64, blur: 0.16, easing: .easeInOut),
+                        on(pair.main, 1.0, yaw: 2, pitch: 4, closer: 1, lens: 62, blur: 0.13, easing: .linear),
                     ]),
                     cut(0.50, 0.72, [
-                        key(0.0, yaw: -22, pitch: 6, zoom: 1.62, panX: 0.79, panY: 0.145, lens: 70, blur: 0.12, easing: .easeOut),
-                        key(1.0, yaw: -15, pitch: 6, zoom: 1.54, panX: 0.76, panY: 0.145, lens: 66, blur: 0.10, easing: .linear),
+                        on(pair.second, 0.0, yaw: -22, pitch: 6, closer: 1.06, lens: 70, blur: 0.12, easing: .easeOut),
+                        on(pair.second, 1.0, yaw: -15, pitch: 6, closer: 1, lens: 66, blur: 0.10, easing: .linear),
                     ]),
                     cut(0.72, 0.88, [
                         key(0.0, yaw: 22, pitch: 14, zoom: 1.02, panX: 0.02, panY: 0.03, lens: 54, blur: 0.10, easing: .easeOut),
@@ -439,7 +453,7 @@ struct Template: Identifiable {
         Template(name: "Warm Desk", summary: "Oiled dark walnut desk with acoustic slats, charcoal felt mat, glowing tungsten lamp, and a sweeping multi-cut camera glide.",
                  look: "Studio", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.72, grain: 0.14,
                  stage: .walnut, studio: .soft, lightAngleDeg: -42, lensBlur: 0.19, bloom: 0.26, screenLight: 0.22, reflection: 0.0,
-                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .warmWalnut),
+                 wideDeviceOverride: .laptopOled, wideColorOverride: .silver, choreography: .warmWalnut),
         Template(name: "Daylight Desk", summary: "Pale Scandinavian oak desk against a bright plaster wall with morning louver light, white architectural lamp, and crisp cuts.",
                  look: "Daylight", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.72, grain: 0.10,
                  stage: .oak, studio: .bright, lightAngleDeg: -22, lensBlur: 0.15, bloom: 0.16, screenLight: 0.08, reflection: 0.0,
@@ -451,15 +465,15 @@ struct Template: Identifiable {
         Template(name: "Golden Loft", summary: "Sun-drenched golden-hour loft with smoked oak, Venetian blind sunset light, brass desk lamp, terracotta plant, and editorial cuts.",
                  look: "Studio", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.72, grain: 0.14,
                  stage: .loft, studio: .soft, lightAngleDeg: -38, lensBlur: 0.18, bloom: 0.28, screenLight: 0.14, reflection: 0.0,
-                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .goldenLoft),
+                 wideDeviceOverride: .laptopOled, wideColorOverride: .silver, choreography: .goldenLoft),
         Template(name: "Midnight Studio", summary: "Pro creator dark studio desk with dual amber/indigo wall wash, glowing tungsten lamp, cool keyboard lighting, and dramatic launch cuts.",
                  look: "Dramatic", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.72, grain: 0.14,
                  stage: .midnight, studio: .rim, lightAngleDeg: -48, lensBlur: 0.19, bloom: 0.32, screenLight: 0.26, reflection: 0.0,
                  wideDeviceOverride: .monitor, wideColorOverride: .black, choreography: .midnightStudio),
-        Template(name: "Ecosystem Desk", summary: "Multi-device hero desk pairing a Studio Display (or MacBook) with a companion iPhone on its own MagSafe stand, cutting between both screens.",
+        Template(name: "Ecosystem Desk", summary: "Your devices together on a walnut desk: a MacBook with an iPhone on its own MagSafe stand, cutting between both screens.",
                  look: "Studio", motion: .static, wide: .center, headline: false, exit: nil, wideScale: 0.70, grain: 0.14,
                  stage: .walnut, studio: .soft, lightAngleDeg: -40, lensBlur: 0.18, bloom: 0.26, screenLight: 0.20, reflection: 0.0,
-                 wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .ecosystemDesk),
+                 wideDeviceOverride: .laptopOled, wideColorOverride: .silver, choreography: .ecosystemDesk),
     ]
 
     var builtInLook: Look? { own ?? Look.all.first { $0.name == look } }
@@ -485,7 +499,8 @@ struct Template: Identifiable {
 
     /// The device style the template leaves, from the project's. `wideDevice`: the device is
     /// wider than tall (a laptop, or a window recording floating alone).
-    func style(from base: Style, aspect: OutputAspect, wideDevice: Bool = false) -> Style {
+    /// `wideGroup`: what's in the frame is (devices side by side), whatever the first of them.
+    func style(from base: Style, aspect: OutputAspect, wideDevice: Bool = false, wideGroup: Bool = false) -> Style {
         var s = builtInLook?.style(from: base) ?? base
         let placement = placement(for: aspect)
         let resting = AppModel.restingScale(for: aspect)
@@ -498,7 +513,7 @@ struct Template: Identifiable {
         // Across a tall frame a wide device has room to spare over and under it, and none beside.
         if wideDevice, !aspect.isWide(), placement.scale == nil { s.deviceScale = Self.wideInTall }
         // Moved the phone's way, a wide device would fill the words' half and run off the frame.
-        if wideDevice, aspect.isWide(), headline, placement == .left || placement == .right {
+        if wideDevice || wideGroup, aspect.isWide(), headline, placement == .left || placement == .right {
             let side: Float = placement == .right ? 1 : -1
             (s.deviceX, s.deviceScale, s.deviceYawDeg) = (side * Self.besideWide.x, Self.besideWide.scale, -side * Self.besideWide.yaw)
         }
@@ -528,7 +543,7 @@ struct Template: Identifiable {
             s.autoZoom = 0
         }
         if stage != .none {
-            // Adaptive device selection: wide/Mac recordings default to the 3D Studio Display
+            // Adaptive device selection: wide/Mac recordings default to the desk's own Mac (a Studio Display or a MacBook Pro)
             // unless the user loaded a custom .glb model; phones/tablets/watches stay as they are.
             if wideDevice, let dev = wideDeviceOverride, s.deviceModel.isEmpty {
                 s.deviceSize = dev
@@ -668,11 +683,24 @@ struct Template: Identifiable {
 
     /// The camera and device moves the template leaves: with a headline, only the device's;
     /// with a desk choreography, replaces camera moves with its multi-shot sequence (keeping device moves).
-    func shots(from existing: [CameraShot], length: Double = 8, hasCompanion: Bool = false, computer: Bool = false) -> [CameraShot] {
+    /// `pair`: a second device beside the first, on any desk: the camera cuts between the two.
+    /// `tall`: a phone by itself, whose close-ups keep all of it in the frame.
+    func shots(from existing: [CameraShot], length: Double = 8, pair: DeskPair? = nil, tall: Bool = false,
+               computer: Bool = false) -> [CameraShot] {
         if let moves { return existing.filter(\.isDevice) + moves(max(0.1, length), computer) }
         if let choreography {
-            let sequence = choreography == .ecosystemDesk && !hasCompanion ? .warmWalnut : choreography
-            return existing.filter(\.isDevice) + sequence.shots(length: length)
+            let sequence: DeskChoreography = pair != nil ? .ecosystemDesk : choreography == .ecosystemDesk ? .warmWalnut : choreography
+            var cuts = sequence.shots(length: length, pair: pair)
+            if tall, pair == nil {
+                // Closer than this its top or bottom would be cut off, unless it's in the middle.
+                for i in cuts.indices {
+                    for k in cuts[i].keys.indices where cuts[i].keys[k].zoom > 1.08 {
+                        cuts[i].keys[k].zoom = min(cuts[i].keys[k].zoom, 1.27)
+                        cuts[i].keys[k].panY = cuts[i].keys[k].pitch > 10 ? -0.022 : 0 // (from above it sits higher)
+                    }
+                }
+            }
+            return existing.filter(\.isDevice) + cuts
         }
         return headline ? existing.filter(\.isDevice) : existing
     }
@@ -704,12 +732,23 @@ extension AppModel {
             || (style.screenOnly && preview.videoSize.width > preview.videoSize.height)
     }
 
-    /// The phone cut needs a visible second screen for the whole shot. A hidden row,
-    /// a face camera or a clip that ends early would leave an empty close-up.
-    var hasDeskCompanion: Bool {
-        guard let first = deviceTracks.first(where: { $0.lane == nil }), !first.hidden,
-              !first.deviceSize.isLaptop, !first.deviceSize.isMonitor, !first.deviceSize.isWatch else { return false }
-        return first.duration >= preview.trimStart + 0.72 * (preview.trimEnd - preview.trimStart)
+    /// Wider than tall together: a wide device, or several standing side by side.
+    var groupIsWide: Bool { deviceIsWide || deviceTracks.contains { $0.linked && !$0.hidden } }
+
+    /// The two devices the desk's camera cuts between, with the project's style, placement and
+    /// device rows as given. The second one's cut needs a screen there for the whole shot: a
+    /// hidden row, a watch or a clip that ends early would leave an empty close-up (nil).
+    func deskPair(style: Style, placement: PrimaryPlacement, rows: [DeviceTrack]) -> DeskPair? {
+        guard let first = rows.first, !first.hidden, !first.deviceSize.isWatch,
+              first.duration >= preview.trimStart + 0.72 * (preview.trimEnd - preview.trimStart) else { return nil }
+        let arranger = MultiDeviceLayout.arranger(primaryStyle: style, primaryAspect: shownAspect, tracks: [first], frame: frameAspect)
+        let spots = [DeviceSpot(x: placement.posX, y: placement.posY, z: placement.posZ, scale: placement.scale, yaw: style.deviceYawDeg),
+                     DeviceSpot(x: first.posX, y: first.posY, z: first.posZ, scale: first.scale, yaw: first.yawDeg)]
+        let shots = spots.indices.map { i in
+            let c = arranger.closeUp(on: i, in: spots)
+            return DeskPair.CloseUp(panX: c.panX, panY: c.panY, zoom: c.zoom, focus: c.focus)
+        }
+        return DeskPair(main: shots[0], second: shots[1])
     }
 
     /// Applies a template in one undo step. It keeps the recording and its cuts, and the words of
@@ -728,7 +767,7 @@ extension AppModel {
             if let shape = template.aspect { aspect = shape }
             if let look = template.builtInLook { apply(look) }
             motion = template.motion
-            style = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
+            style = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide, wideGroup: groupIsWide)
             return
         }
         // The director's shots, framed for the layout before: framed again for this one.
@@ -736,18 +775,18 @@ extension AppModel {
         if let shape = template.aspect { aspect = shape }
         if let look = template.builtInLook { apply(look) }
         motion = template.motion
-        style = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
-        if template.choreography == .ecosystemDesk, hasMultipleDevices {
-            applyLayoutWithoutCheckpoint(.ecosystemDesk)
-        }
-        shots = template.shots(from: shots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion,
-                               computer: deviceIsWide)
+        style = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide, wideGroup: groupIsWide)
+        // Any desk stands every device on it, not the first alone.
+        if template.choreography != nil, hasMultipleDevices { applyLayoutWithoutCheckpoint(.ecosystemDesk) }
+        shots = template.shots(from: shots, length: preview.trimEnd - preview.trimStart,
+                               pair: deskPair(style: style, placement: primaryPlacement, rows: deviceTracks.filter { $0.lane == nil }),
+                               tall: !groupIsWide && frameAspect > 1, computer: deviceIsWide)
         if template.hasCamera { selectedShot = nil }
 
         if template.headline {
             let new = titles.isEmpty
             titles = template.titles(from: titles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
-                                     wideDevice: deviceIsWide, accent: headlineAccent)
+                                     wideDevice: groupIsWide, accent: headlineAccent)
             // New words are a placeholder: put the cursor in them, so they get replaced.
             selectedTitle = titles.first?.id
             if new { editingTitle = titles.first?.id }

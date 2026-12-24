@@ -476,3 +476,15 @@ fn fs_stage_lit(in: StageOut) -> @location(0) vec4<f32> {
     let extra = max(max(lit.diffuse.r, lit.diffuse.g), lit.diffuse.b);
     return vec4<f32>(shoulder(base * (vec3<f32>(lit.kept * ls.more.z) + lit.diffuse) + lit.diffuse * ls.more.y / (1.0 + extra) + lit.shine * 0.5), 1.0);
 }
+
+// A baked room has its own key light's shadows in it (or draws them), so real shadows (`kept`)
+// take nothing more from it: the lamps are added.
+@fragment
+fn fs_baked_lit(in: StageOut) -> @location(0) vec4<f32> {
+    let base = baked_color(in).rgb;
+    let v = normalize(g.cam_pos.xyz - in.world);
+    let n = normalize(in.normal);
+    let lit = ls_light(in.world, n, n, v, 0.5, vec3<f32>(0.03), 0.0, in.pos.xy, 28);
+    let extra = max(max(lit.diffuse.r, lit.diffuse.g), lit.diffuse.b);
+    return vec4<f32>(shoulder(base * (vec3<f32>(ls.more.z) + lit.diffuse) + lit.diffuse * ls.more.y / (1.0 + extra) + lit.shine * 0.5), 1.0);
+}

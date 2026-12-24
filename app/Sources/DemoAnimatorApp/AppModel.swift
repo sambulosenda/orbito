@@ -104,6 +104,9 @@ final class AppModel {
     @ObservationIgnored var privacyScan = 0
     var aspect: OutputAspect = .landscape {
         didSet {
+            // Devices still standing as a layout put them are arranged again for the new shape.
+            let layout = !restoring && aspect != oldValue ? standingLayout(in: oldValue) : nil
+            defer { if let layout { applyLayoutWithoutCheckpoint(layout) } }
             preview.setAspect(aspect, customSize: customSize)
             // The resting size follows the shape, unless it has been set by hand or by a framing
             // (and not while a project or an undo step is being put back: that brings its own size).
@@ -445,13 +448,13 @@ final class AppModel {
         if let template {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = template.name
-            var shown = template.style(from: styleBeforeTemplate, aspect: aspect, wideDevice: deviceIsWide)
-            if template.choreography == .ecosystemDesk, hasMultipleDevices {
+            var shown = template.style(from: styleBeforeTemplate, aspect: aspect, wideDevice: deviceIsWide, wideGroup: groupIsWide)
+            var placement = primaryPlacement
+            var rows = deviceTracks.filter { $0.lane == nil }
+            if template.choreography != nil, hasMultipleDevices {
                 // Preview the same physical layout as Apply without retiming the project on hover.
-                var placement = primaryPlacement
-                var rows = deviceTracks.filter { $0.lane == nil }
                 let end = MultiDeviceLayout.ecosystemDesk.apply(primaryDuration: preview.primaryDuration,
-                    primaryStyle: &shown, primaryPlacement: &placement, tracks: &rows)
+                    primaryStyle: &shown, primaryPlacement: &placement, tracks: &rows, frame: frameAspect, primaryAspect: shownAspect)
                 preview.setPrimaryPlacement(placement)
                 preview.setPrimaryVisibleEnd(end)
                 preview.setExtraTracks(extraTracks.map { original in
@@ -471,9 +474,10 @@ final class AppModel {
             Task { await preview.setBackground(choice) }
             preview.setMotion(template.motion)
             preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
-                                              wideDevice: deviceIsWide), cards: cards)
-            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion,
-                                                    computer: deviceIsWide))
+                                              wideDevice: groupIsWide), cards: cards)
+            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart,
+                                                  pair: deskPair(style: shown, placement: placement, rows: rows),
+                                                  tall: !groupIsWide && frameAspect > 1, computer: deviceIsWide))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
             livePreviewName = nil

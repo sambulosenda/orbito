@@ -401,6 +401,15 @@ extension AppModel {
         let had = shots
         shots.removeAll { !$0.isDevice }
         var (beats, wide) = plan.map(plannedBeats) ?? (directorBeats(spacing: 1.4), [])
+        // Beside a headline a wide device (or a group) has its own half of the frame and no more:
+        // any closer and it's over the words. What happens while they're up is seen whole.
+        if plan == nil, groupIsWide, self.aspect.isWide(custom: customSize), abs(style.deviceX) > 0.05, !offLanes.contains(.titles) {
+            let words = titles.filter { !$0.isPicture && $0.depth == .back }
+            beats.removeAll { b in
+                let at = b.t - preview.trimStart
+                return words.contains { at > $0.start - 0.5 && at < $0.start + $0.duration - 0.25 }
+            }
+        }
         // A hand on the laptop's trackpad or keys is off the picture in a close-up of the screen, just as
         // it clicks: every shot has the whole laptop instead, from over the deck, a little closer
         // for each click. (A storyboard's shots are framed as its author asked.)
