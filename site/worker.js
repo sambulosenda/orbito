@@ -1,5 +1,5 @@
-// bezelcut.com's Worker. The site is static files; this runs only for the videos and the disk
-// images (run_worker_first in wrangler.jsonc). Static assets answer a Range request with the whole
+// bezelcut.com's Worker. The site is static files; this runs only for the videos, the disk images
+// and the built scripts and styles (run_worker_first in wrangler.jsonc). Static assets answer a Range request with the whole
 // file and a 200. Safari's video player needs the bytes it asked for (a 206) to play and seek, and
 // a stopped download needs them to resume, so for these files the Worker answers Range itself.
 // _headers isn't applied to what a Worker returns, so security and disk image headers are set here too.
@@ -16,6 +16,16 @@ export default {
     const head = request.method === 'HEAD';
     if (request.method !== 'GET' && !head) return env.ASSETS.fetch(request);
     const url = new URL(request.url);
+    // Scripts and styles have a hash in their name, so they are kept for a year, but only once they
+    // are there. For a few seconds after a deploy a new one can be "not found", and _headers would
+    // have browsers keep that for a year too, leaving the page without its script.
+    if (url.pathname.startsWith('/assets/')) {
+      const file = await env.ASSETS.fetch(request);
+      const headers = new Headers(file.headers);
+      headers.set('Cache-Control', file.status < 400 ? 'public, max-age=31536000, immutable' : 'no-store');
+      headers.set('X-Content-Type-Options', 'nosniff');
+      return new Response(file.body, { status: file.status, statusText: file.statusText, headers });
+    }
     if (env.DOWNLOADS && DISK_IMAGE.test(url.pathname)) {
       const stored = await diskImage(request, env.DOWNLOADS, url.pathname.slice(1), head);
       if (stored) return stored;
@@ -34,6 +44,7 @@ export default {
     headers.set('X-Content-Type-Options', 'nosniff');
     headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
     if (whole.ok) headers.set('Accept-Ranges', 'bytes');
+    if (whole.status >= 400) headers.set('Cache-Control', 'no-store');
     // Videos and pictures keep their names when they change, so an hour, not a year: a repeat visit
     // doesn't ask again for each one, and a new version still shows the same day.
     if (whole.ok && url.pathname.startsWith('/media/')) {
