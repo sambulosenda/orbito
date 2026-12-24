@@ -64,13 +64,26 @@ struct PresetTray: View {
                                         : "Rest the pointer on a card to preview it on your recording")
                     .font(.callout)
                     .foregroundStyle(.secondary)
+                if tab == "Templates", model.input != nil {
+                    Button("Save as Template…") { model.askToSaveTemplate() }
+                        .controlSize(.small)
+                        .help("Save this project's whole scene (device, light, background, camera, titles, cards) for any recording")
+                }
             }
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(alignment: .top, spacing: 14) {
                     if tab == "Templates" {
+                        // Your own first: past some forty others they would never be found.
+                        ForEach(model.savedTemplates) { SavedTemplateCard(saved: $0) }
+                        if !model.savedTemplates.isEmpty { YoursDivider(title: "Built In") }
                         ForEach(Template.all) { template in
                             TemplateCard(template: template, image: model.templateImages[template.id])
                         }
+                        SaveCard(title: "Save Template…", help: "Save this project's whole scene (device, light, background, camera, titles, cards) for any recording") {
+                            model.askToSaveTemplate()
+                        }
+                        .disabled(model.input == nil)
+                        .contextMenu { libraryMenu }
                     } else if tab == "Motion" {
                         ForEach(presets) { info in
                             MotionCard(info: info, selected: model.motion == info.preset, thumbs: model.thumbnails)
@@ -140,9 +153,9 @@ struct PresetTray: View {
     @ViewBuilder private var libraryMenu: some View {
         Button("Import Presets…") { model.importPresets() }
         Button("Export All Presets…") {
-            model.exportPresets(looks: model.presets.looks, motions: model.presets.motions, name: "Bezelcut Presets")
+            model.exportPresets(looks: model.presets.looks, motions: model.presets.motions, templates: model.savedTemplates, name: "Bezelcut Presets")
         }
-        .disabled(model.presets.looks.isEmpty && model.presets.motions.isEmpty)
+        .disabled(model.presets.looks.isEmpty && model.presets.motions.isEmpty && model.savedTemplates.isEmpty)
     }
 
     private var count: Int { tab == "Motion" ? presets.count : Look.all.count }
@@ -254,7 +267,7 @@ private struct TemplateCard: View {
 }
 
 /// Waits a moment before previewing, so a pointer passing over the tray doesn't flicker.
-private struct HoverPreview: ViewModifier {
+struct HoverPreview: ViewModifier {
     let start: () -> Void
     let stop: () -> Void
     @State private var pending: Task<Void, Never>?
@@ -279,7 +292,7 @@ private struct HoverPreview: ViewModifier {
 }
 
 /// The card frame shared by motion and look cards: one accent ring when chosen, a lift on hover.
-private struct PresetCard<Image: View>: View {
+struct PresetCard<Image: View>: View {
     let title: String
     let selected: Bool
     let image: Image
@@ -388,10 +401,12 @@ private struct LookCard: View {
 
 /// Separates the built-in cards from your own.
 private struct YoursDivider: View {
+    var title = "Yours"
+
     var body: some View {
         VStack(spacing: 6) {
             Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1, height: 99)
-            Text("Yours").font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
+            Text(title).font(.system(size: 11, weight: .semibold)).foregroundStyle(.secondary)
         }
         .padding(.horizontal, 4)
     }

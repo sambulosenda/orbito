@@ -46,6 +46,7 @@ extension AppModel {
         options.crop = crop
         options.censors = censorRegions(censors, edits: edits)
         options.handSpans = handSpans(hands, edits: edits)
+        options.typing = Typing.keys(typing, edits: edits)
         options.cards = cards
         options.fps = fps
         options.motion = motion

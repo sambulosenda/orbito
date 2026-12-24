@@ -66,6 +66,7 @@ public final class PreviewController {
     private var censors: [CensorRegion] = []
     private var screenChrome = ScreenChrome()
     private var handSpans: [HandSpan] = []
+    private var typing: [TypedKey] = []
     private var cards = CardSettings()
     private var musicPlayer: AVPlayer?
     private var musicRebuild: Task<Void, Never>?
@@ -462,6 +463,14 @@ public final class PreviewController {
     public func setHandSpans(_ spans: [HandSpan]) {
         handSpans = spans
         renderer?.setHandSpans(spans: spans)
+        renderCurrent()
+    }
+
+    /// What the hands type on a laptop, on the edited timeline (see `Typing.keys`).
+    public func setTyping(_ keys: [TypedKey]) {
+        guard keys != typing else { return }
+        typing = keys
+        renderer?.setTyping(keys: keys)
         renderCurrent()
     }
 
@@ -1060,6 +1069,7 @@ public final class PreviewController {
         renderer?.setCensors(regions: censors)
         pushScreenChrome()
         renderer?.setHandSpans(spans: handSpans)
+        renderer?.setTyping(keys: typing)
         if let renderer, environment != nil { EnvironmentPicture.apply(environment, to: renderer) }
     }
 

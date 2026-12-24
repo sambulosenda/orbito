@@ -816,6 +816,7 @@ struct ScenePage: View {
             Toggle("Show as Background", isOn: $model.style.envBackground)
                 .help("The light itself behind the device: turning the camera swings it round")
         }
+        SceneLightsSection()
         Button("Reset All Styling") { model.style = model.restingStyle }
             .buttonStyle(.plain)
             .foregroundStyle(.red)
@@ -1680,6 +1681,8 @@ struct DeviceShadowSection: View {
                 AngleDial(title: "Light", degrees: $model.style.lightAngleDeg, range: -180...180, size: 70)
             }
             ShadowTintRow()
+            Toggle("Real Shadows", isOn: $model.style.realShadows)
+                .help("Cast by the devices and hands themselves, on each other and on what is behind, in place of a soft outline")
         }
         DeviceGlowSection()
         DeviceHandSection()

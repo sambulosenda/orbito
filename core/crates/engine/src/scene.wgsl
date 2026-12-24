@@ -66,13 +66,15 @@ struct Globals {
     screen_fx: vec4<f32>,     // close-up sharpen (0..1), chrome active (0/1), fade composite opacity (0..1), unused
     hand_limbs: array<vec4<f32>, 8>, // the shadows of the hands that hold it: forearm, palm, fingers, thumb, each a line x, y to x, y in the device's plane
     hand_widths: array<vec4<f32>, 2>, // and each one's half width (0: none)
-    limb_a: array<vec4<f32>, 40>, // the hands' bones in the device's space: from xyz, w thick
-    limb_b: array<vec4<f32>, 40>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
+    limb_a: array<vec4<f32>, 48>, // the hands' bones in the device's space: from xyz, w thick
+    limb_b: array<vec4<f32>, 48>, // to xyz; w which limb they are part of (a finger's bones share it; 100 and up the palm)
     limb_n: vec4<f32>,       // how many (x)
     hand_units: vec4<f32>,   // a hand: device units to a metre, metres to a unit of its UVs, the holding hand's reach past the device, unused
     half_a: mat4x4<f32>,     // a Duo in a hand: the device's space to the right half's own (its middle, x from the hinge, z out of the inner screen)
     half_b: mat4x4<f32>,     // and to the left half's
     half_box: vec4<f32>,     // half a half's width, height and depth; 1 = a Duo (0: the device is one box)
+    keys: array<vec4<f32>, 4>, // a laptop's keys that are down: across, along from the deck's back edge, half as wide, how far down
+    keys_deep: vec4<f32>,    // and half of each from back to front
 };
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -1137,9 +1139,23 @@ struct Lid {
     material: f32,
 };
 
+// How far a point of a laptop's base goes down with a key that is typed.
+fn key_down(pos: vec3<f32>) -> vec3<f32> {
+    if (g.keys[0].w <= 0.0) { return vec3<f32>(0.0); }
+    let up = vec3<f32>(0.0, g.laptop.y, g.laptop.x);
+    let p = pos - vec3<f32>(0.0, g.laptop_hinge.x, g.laptop_hinge.y);
+    let along = dot(p, vec3<f32>(0.0, -g.laptop.x, g.laptop.y));
+    // (the deck's own top is cut round the keys, and its underside is far below them)
+    if (dot(p, up) < -0.5 * g.laptop.w) { return vec3<f32>(0.0); }
+    for (var i = 0; i < 4; i++) {
+        if (g.keys[i].w > 0.0 && abs(p.x - g.keys[i].x) < g.keys[i].z && abs(along - g.keys[i].y) < g.keys_deep[i]) { return up * g.keys[i].w; }
+    }
+    return vec3<f32>(0.0);
+}
+
 fn turn_lid(in: VIn) -> Lid {
     if (in.material < 50.0) {
-        return Lid(in.pos, in.normal, in.material);
+        return Lid(in.pos - key_down(in.pos), in.normal, in.material);
     }
     let c = g.lid.x;
     let s = g.lid.y;
@@ -1676,7 +1692,9 @@ fn vs_hand(in: VIn) -> VOut {
 }
 
 @fragment
-fn fs_hand(in: VOut) -> @location(0) vec4<f32> {
+fn fs_hand(in: VOut) -> @location(0) vec4<f32> { return hand_color(in); }
+
+fn hand_color(in: VOut) -> vec4<f32> {
     let ng = normalize(in.normal);
     let v = normalize(g.cam_pos.xyz - in.world);
     // Skin over a bent knuckle is pulled taut (the vertex says how far, see `hand::Taut`): the
@@ -3384,7 +3402,9 @@ fn window_sunbeam(lp: vec3<f32>, kind: u32) -> f32 {
 }
 
 @fragment
-fn fs_stage(in: StageOut) -> @location(0) vec4<f32> {
+fn fs_stage(in: StageOut) -> @location(0) vec4<f32> { return stage_color(in); }
+
+fn stage_color(in: StageOut) -> vec4<f32> {
     let kind = u32(g.stage.x + 0.5);
     let mood = u32(g.stage.z + 0.5); // 0 = Auto, 1 = Daylight, 2 = GoldenHour, 3 = Night
     var n = normalize(in.normal);

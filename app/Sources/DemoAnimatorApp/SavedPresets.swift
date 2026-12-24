@@ -117,6 +117,7 @@ extension Style {
         handThumb = o.handThumb
         handHold = o.handHold
         handBoth = o.handBoth
+        handTouchScreen = o.handTouchScreen
         handPointer = o.handPointer
         screenSharpen = o.screenSharpen
         gradeExposure = o.gradeExposure
@@ -124,6 +125,9 @@ extension Style {
         gradeSaturation = o.gradeSaturation
         glow = o.glow
         glowColor = o.glowColor
+        lights = o.lights
+        roomLight = o.roomLight
+        realShadows = o.realShadows
     }
 }
 
@@ -136,13 +140,21 @@ struct PresetLibrary: Codable {
     /// Title styles you saved (nil in libraries saved before text presets).
     var texts: [TextPreset]? = nil
     var captionLooks: [SavedCaptionLook]? = nil
+    /// Whole scenes, in a file made to be sent only (they are kept in `TemplateStore`).
+    var templates: [PackedTemplate]? = nil
 
-    /// DEMO_ANIMATOR_PRESETS_FILE overrides it (tests).
+    /// DEMO_ANIMATOR_PRESETS_FILE overrides it (tests). A test copy of the app, with a bundle id of
+    /// its own, has a folder of its own: what is saved in it stays out of the user's presets.
     static var url: URL {
         if let path = ProcessInfo.processInfo.environment["DEMO_ANIMATOR_PRESETS_FILE"] { return URL(fileURLWithPath: path) }
         let dir = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
             .appendingPathComponent("Orbito", isDirectory: true)
-        return dir.appendingPathComponent("Presets.json")
+        return url(in: dir, bundleID: Bundle.main.bundleIdentifier)
+    }
+
+    static func url(in folder: URL, bundleID: String?) -> URL {
+        let own = bundleID == nil || bundleID == "com.sambulosenda.orbito"
+        return (own ? folder : folder.appendingPathComponent(bundleID!, isDirectory: true)).appendingPathComponent("Presets.json")
     }
 
     static func load() -> PresetLibrary {
@@ -233,9 +245,9 @@ extension AppModel {
 
     // MARK: Sharing
 
-    /// Writes looks and motions to a JSON file you can send to someone (or keep).
-    func exportPresets(looks: [SavedLook], motions: [SavedMotion], name: String) {
-        guard !looks.isEmpty || !motions.isEmpty else { NSSound.beep(); return }
+    /// Writes looks, motions and templates to a JSON file you can send to someone (or keep).
+    func exportPresets(looks: [SavedLook], motions: [SavedMotion], templates: [SavedTemplate] = [], name: String) {
+        guard !looks.isEmpty || !motions.isEmpty || !templates.isEmpty else { NSSound.beep(); return }
         let panel = NSSavePanel()
         panel.allowedContentTypes = [.json]
         panel.nameFieldStringValue = name + ".json"
@@ -243,20 +255,22 @@ extension AppModel {
         do {
             let enc = JSONEncoder()
             enc.outputFormatting = [.prettyPrinted, .sortedKeys]
-            try enc.encode(PresetLibrary(looks: looks, motions: motions)).write(to: url, options: .atomic)
+            var file = PresetLibrary(looks: looks, motions: motions)
+            if !templates.isEmpty { file.templates = templates.map(PackedTemplate.init) }
+            try enc.encode(file).write(to: url, options: .atomic)
         } catch {
             NSAlert(error: error).runModal()
         }
     }
 
-    /// Adds the looks and motions from preset files. Each gets a new identity, so importing the
+    /// Adds the looks, motions and templates from preset files. Each gets a new identity, so importing the
     /// same file twice gives two copies rather than mixing them up.
     func importPresets() {
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [.json]
         panel.allowsMultipleSelection = true
         guard panel.runModal() == .OK else { return }
-        var looks = 0, motions = 0, failed: [String] = []
+        var looks = 0, motions = 0, templates = 0, failed: [String] = []
         for url in panel.urls {
             guard let data = try? Data(contentsOf: url), let lib = try? JSONDecoder().decode(PresetLibrary.self, from: data) else {
                 failed.append(url.lastPathComponent)
@@ -264,6 +278,12 @@ extension AppModel {
             }
             for var l in lib.looks { l.id = UUID(); presets.looks.append(l); looks += 1 }
             for var m in lib.motions { m.id = UUID(); presets.motions.append(m); motions += 1 }
+            for packed in lib.templates ?? [] {
+                do { savedTemplates.append(try packed.unpack()); templates += 1 } catch {
+                    NSLog("[templates] couldn't add \(packed.template.name): \(error)")
+                    failed.append(packed.template.name)
+                }
+            }
             for var t in lib.texts ?? [] { t.id = "mine-" + UUID().uuidString.lowercased(); presets.texts = (presets.texts ?? []) + [t] }
             for var c in lib.captionLooks ?? [] {
                 c.id = "mine-" + UUID().uuidString.lowercased()
@@ -273,7 +293,8 @@ extension AppModel {
         presets.save()
         refreshLookImages()
         let alert = NSAlert()
-        alert.messageText = "Imported \(looks) look\(looks == 1 ? "" : "s") and \(motions) motion\(motions == 1 ? "" : "s")"
+        let counts = [(looks, "look"), (motions, "motion"), (templates, "template")].filter { $0.0 > 0 }.map { "\($0.0) \($0.1)\($0.0 == 1 ? "" : "s")" }
+        alert.messageText = counts.isEmpty ? "Nothing was imported" : "Imported " + counts.formatted(.list(type: .and))
         if !failed.isEmpty { alert.informativeText = "Couldn't read: " + failed.joined(separator: ", ") }
         alert.runModal()
     }
@@ -400,7 +421,7 @@ extension AppModel {
 
     /// Saved looks and motions belong to every project, so deleting one is outside any
     /// project's Undo: it asks first.
-    private func confirmDeleting(_ kind: String, named name: String) -> Bool {
+    func confirmDeleting(_ kind: String, named name: String) -> Bool {
         guard ProcessInfo.processInfo.environment["DEMO_ANIMATOR_SHOTS"] == nil else { return true }
         let alert = NSAlert()
         alert.messageText = "Delete the \(kind) “\(name)”?"
@@ -413,7 +434,7 @@ extension AppModel {
 
     /// A small name prompt. Nil when cancelled or left empty. `checkbox` adds an option whose
     /// answer is left in `lastNameCheckbox`.
-    private func askName(title: String, message: String, suggestion: String, checkbox: String? = nil) -> String? {
+    func askName(title: String, message: String, suggestion: String, checkbox: String? = nil) -> String? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message

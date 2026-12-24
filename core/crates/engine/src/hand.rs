@@ -821,13 +821,16 @@ pub struct Pointer {
     /// Other poses of the same hand, for one that moves its fingers (`lid_hand`): the joints in
     /// each, in the order of the file's `pose` lines.
     pub poses: Vec<Vec<(String, Quat)>>,
+    /// It is placed by its palm: `tip` is where the index's was in the first pose, whatever the
+    /// finger does since.
+    pub fixed: bool,
 }
 
 impl Pointer {
     /// From the text `tools/hands/point.py` writes: `tip`, `axis` and `pad` lines of three
     /// numbers, then `joint` lines as a grip's. A `pose` line starts the joints of another pose.
     pub fn parse(text: &str) -> Result<Self, String> {
-        let mut p = Pointer { tip: Vec3::ZERO, axis: Vec3::ZERO, pad: Vec3::ZERO, rotations: Vec::new(), poses: Vec::new() };
+        let mut p = Pointer { tip: Vec3::ZERO, axis: Vec3::ZERO, pad: Vec3::ZERO, rotations: Vec::new(), poses: Vec::new(), fixed: false };
         for line in text.lines() {
             let mut words = line.split_whitespace();
             let Some(kind) = words.next() else { continue };
@@ -838,6 +841,7 @@ impl Pointer {
                 ("axis", 3) => p.axis = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
                 ("pad", 3) => p.pad = Vec3::new(n[0], n[1], n[2]).normalize_or_zero(),
                 ("pose", 0) => p.poses.push(Vec::new()),
+                ("fixed", 0) => p.fixed = true,
                 ("joint", 4) => p.poses.last_mut().unwrap_or(&mut p.rotations).push((name, Quat::from_xyzw(n[0], n[1], n[2], n[3]).normalize())),
                 _ => return Err(format!("not a pointer line: {line}")),
             }
@@ -957,8 +961,8 @@ pub fn nudge(tracks: &[TouchTrack], t: f64, half: Vec2) -> Mat4 {
         * Mat4::from_translation(-held)
 }
 
-const P_PRESS: f64 = 0.075;
-const P_LIFT: f64 = 0.13;
+pub(crate) const P_PRESS: f64 = 0.075;
+pub(crate) const P_LIFT: f64 = 0.13;
 const P_LINGER: f64 = 0.16;
 /// A hovering fingertip is this far off the glass, in the device's units (2 to its height).
 const P_HOVER: f32 = 0.13;
@@ -1034,6 +1038,29 @@ pub fn pointer_playing(grip: Option<(&Grip, bool)>, tracks: &[TouchTrack], t: f6
     None
 }
 
+/// A laptop's touches by the hand that plays them: first the one that does most (the `left`, or
+/// the right), then the other, which has what is on its own side. Reached for by the first, the
+/// far side would have the whole screen behind its arm.
+pub fn by_side(tracks: &[TouchTrack], left: bool) -> [Vec<TouchTrack>; 2] {
+    const FAR: f32 = 0.60;
+    const NEAR: f32 = 0.45;
+    let mut sorted: Vec<&TouchTrack> = tracks.iter().filter(|tr| !tr.points.is_empty()).collect();
+    sorted.sort_by(|a, b| a.begin().total_cmp(&b.begin()));
+    let mut out = [Vec::new(), Vec::new()];
+    let mut last: Option<(f64, usize)> = None;
+    for tr in sorted {
+        // How far over from the first hand's side it is, along all of a drag.
+        let x = tr.points.iter().map(|p| p.x).sum::<f32>() / tr.points.len() as f32;
+        let over = if left { x } else { 1.0 - x };
+        // In the middle, whichever hand is there already.
+        let there = last.filter(|(end, _)| tr.begin() - end < P_STAY).map_or(0, |l| l.1);
+        let who = if over > FAR { 1 } else if over < NEAR { 0 } else { there };
+        last = Some((tr.end(), who));
+        out[who].push(tr.clone());
+    }
+    out
+}
+
 /// Where the pointing hand goes for `pose`: its own space (see `HandModel::pointing`) to the
 /// device's. `screen` is the screen's half size and `screen_z` its glass, in the device's units;
 /// `unit` is those units to a metre. A left hand comes in from the left.
@@ -1048,6 +1075,37 @@ pub fn pointer_placement(pose: PointerPose, screen: Vec2, screen_z: f32, unit: f
     let back = Vec3::new(-d.x, -d.y, 0.0).normalize() * 5.5 + Vec3::Z * 0.6;
     let place = Mat4::from_translation(target + back * pose.away) * Mat4::from_mat3(Mat3::from_cols(d, m, d.cross(m))) * Mat4::from_scale(Vec3::splat(unit));
     if left { Mat4::from_scale(Vec3::new(-1.0, 1.0, 1.0)) * place } else { place }
+}
+
+/// How long before a touch the pointing hand comes in, and after it is out again.
+pub const POINT_IN: f64 = P_IN;
+pub const POINT_OUT: f64 = P_LIFT + P_LINGER + P_OUT;
+
+/// The same for a laptop's screen: the arm comes over the deck (`base`), not up from under it, as
+/// level as it has to be to keep clear of it: `own` is the hand in its own space.
+pub fn laptop_placement(own: &[Vertex], pose: PointerPose, screen: Vec2, screen_z: f32, unit: f32, left: bool, base: &crate::laptop::LaptopBase) -> Mat4 {
+    let mirror = Mat4::from_scale(Vec3::new(if left { -1.0 } else { 1.0 }, 1.0, 1.0));
+    let still = mirror * pointer_placement(PointerPose { away: 0.0, ..pose }, screen, screen_z, unit, left);
+    let tip = still.w_axis.truncate();
+    // How far it is over the deck; past its front edge it may go down again, but not steeply.
+    let over = |p: Vec3| {
+        let p = p - base.point(0.0, 0.0, 0.0);
+        (p.dot(base.up()) + (p.dot(base.dir()) - base.depth).max(0.0)) / unit
+    };
+    let skin: Vec<Vec3> = own.iter().step_by(37).filter(|v| v.pos[0] > -0.55).map(|v| Vec3::from(v.pos)).collect();
+    let turned = |a: f32| Mat4::from_translation(tip) * Mat4::from_rotation_x(-a) * Mat4::from_translation(-tip) * still;
+    // (a finger low on the screen can't be further over the deck than it is)
+    let least = (over(tip) - 0.008).clamp(0.002, 0.014);
+    let clear = |a: f32| { let m = turned(a); skin.iter().map(|p| over(m.transform_point3(*p))).fold(f32::MAX, f32::min) - least };
+    let (mut lo, mut hi) = (0.0f32, 70.0f32.to_radians());
+    if clear(lo) >= 0.0 { hi = lo } else {
+        for _ in 0..14 {
+            let mid = (lo + hi) / 2.0;
+            if clear(mid) >= 0.0 { hi = mid } else { lo = mid }
+        }
+    }
+    let back = Vec3::new(0.34, 0.0, 0.0) + base.dir() * 0.62 + base.up() * 0.05;
+    mirror * Mat4::from_translation(back * unit * pose.away) * turned(hi)
 }
 
 /// One of the hand's pictures (its skin, its detail map) as sRGB RGBA8, rows from the top:
@@ -1326,6 +1384,16 @@ impl HandModel {
         self.deform(&globals, &rotations, to_own, None)
     }
 
+    /// `pointer` with the wrist that its file leaves as the model has it, so it can turn into
+    /// another file's (`Pointing::turning`).
+    pub fn with_wrist(&self, pointer: &Pointer) -> Pointer {
+        let mut p = pointer.clone();
+        if !p.rotations.iter().any(|(n, _)| n == "wrist.R") {
+            p.rotations.extend(self.joints.iter().find(|j| j.name == "wrist.R").map(|j| (j.name.clone(), j.rotation)));
+        }
+        p
+    }
+
     /// The same hand's fingers, palm and forearm as limbs.
     pub fn pointing_limbs(&self, pose: &Pointing) -> Vec<Limb> {
         let (_, globals, to_own) = self.pose_across(pose);
@@ -1353,12 +1421,16 @@ impl HandModel {
         }
         let globals = self.globals(&rotations);
         // (the same point of the fingertip in either file, to a hair)
-        let tip = |p: &Pointer| match self.joints.iter().position(|j| j.name == "finger2-3.R") {
+        let tip = |p: &Pointer| if p.fixed { p.tip } else { match self.joints.iter().position(|j| j.name == "finger2-3.R") {
             Some(i) => (globals[i] * self.globals(&p.rotations)[i].inverse()).transform_point3(p.tip),
             None => p.tip,
-        };
+        } };
         let at = pose.turning.map_or(tip(pose.of), |(other, ..)| tip(pose.of).lerp(tip(other), over));
-        let axis = pose.of.axis;
+        // (`pointer.txt`'s is along its finger, the others' along the arm)
+        let axis = match pose.turning {
+            Some((other, _, k)) if other.axis != pose.of.axis => pose.of.axis.lerp(other.axis, k).normalize(),
+            _ => pose.of.axis,
+        };
         let own = (own - axis * own.dot(axis)).normalize();
         let basis = Mat3::from_cols(axis, own, axis.cross(own));
         (rotations, globals, Mat4::from_mat3(basis.inverse()) * Mat4::from_translation(-at))
@@ -1640,6 +1712,18 @@ mod tests {
 
     /// The texture's scale on skin is the hand's: a forearm drawn at half the scale has a
     /// quarter of the texture for as much skin, and doesn't pull the measure its way.
+    #[test]
+    fn a_laptops_screen_is_touched_by_the_hand_nearer() {
+        let tap = |t: f32, x: f32| TouchTrack { points: vec![crate::touch::TouchPoint { t, x, y: 0.5 }, crate::touch::TouchPoint { t: t + 0.1, x, y: 0.5 }] };
+        let xs = |v: &[TouchTrack]| v.iter().map(|t| t.points[0].x).collect::<Vec<_>>();
+        // (0.5 straight after one on the right is that hand's; after a wait, the first's again)
+        let taps = [tap(1.0, 0.1), tap(2.0, 0.9), tap(3.0, 0.5), tap(9.0, 0.5)];
+        let [first, other] = by_side(&taps, true);
+        assert_eq!((xs(&first), xs(&other)), (vec![0.1, 0.5], vec![0.9, 0.5]));
+        let [first, other] = by_side(&taps, false);
+        assert_eq!((xs(&first), xs(&other)), (vec![0.9, 0.5, 0.5], vec![0.1]));
+    }
+
     #[test]
     fn the_textures_scale_is_the_hands_not_the_forearms() {
         let mut m = two_joint_hand();

@@ -237,6 +237,21 @@ public struct FootageRemap {
         }
     }
 
+    public func typing(_ list: [TypedText]) -> [TypedText] {
+        list.compactMap { typed in
+            var n = typed
+            if let keys = typed.recorded {
+                n.recorded = keys.compactMap { k in map(k.t).map { t in Keystroke(t: t, keys: k.keys, until: k.until.map { t + ($0 - k.t) }) } }.sorted { $0.t < $1.t }
+                guard let first = n.recorded?.first else { return nil }
+                n.start = first.t
+            } else {
+                guard let start = map(typed.start) else { return nil }
+                n.start = start
+            }
+            return n
+        }
+    }
+
     public func censors(_ list: [Censor]) -> [Censor] {
         list.compactMap { c in
             if c.wholeVideo { return c }

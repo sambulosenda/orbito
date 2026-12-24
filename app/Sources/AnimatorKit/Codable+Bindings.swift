@@ -251,10 +251,11 @@ extension Style: Codable {
              studio, envIntensity, envYawDeg, envPitchDeg, envContrast, envBackground, motionBlur, lensBlur, focusOffset, bloom, bloomThreshold, bloomSpread,
              screenLight, pattern, patternColor, patternOpacity, patternSize, patternWeight, patternRotationDeg,
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
-             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, bgEven, vignette, vignetteSoftness, hand, handLeft, handPointer, handThumb, handHold, handBoth, bgParallax, clay, clayColor, scrollScreen,
+             bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, bgEven, vignette, vignetteSoftness, hand, handLeft, handPointer, handThumb, handHold, handBoth, handTouchScreen, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
              cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood,
-             screenSharpen, customFinish, customFinishColor, hideNotch, gradeExposure, gradeContrast, gradeSaturation
+             screenSharpen, customFinish, customFinishColor, hideNotch, gradeExposure, gradeContrast, gradeSaturation,
+             lights, roomLight, realShadows
     }
     public init(from d: Decoder) throws {
         let c = try d.container(keyedBy: K.self)
@@ -355,6 +356,7 @@ extension Style: Codable {
         s.handThumb = try b(.handThumb) ?? true
         s.handHold = try b(.handHold) ?? true
         s.handBoth = try b(.handBoth) ?? false
+        s.handTouchScreen = try b(.handTouchScreen) ?? false
         s.shadowBelow = try b(.shadowBelow) ?? s.shadowBelow
         s.shadowDistance = try bounded(.shadowDistance, 0.3...3, s.shadowDistance)
         s.shadowTinted = try b(.shadowTinted) ?? s.shadowTinted
@@ -381,6 +383,9 @@ extension Style: Codable {
         s.gradeExposure = try bounded(.gradeExposure, -2...2, 0)
         s.gradeContrast = try bounded(.gradeContrast, 0.5...1.5, 1)
         s.gradeSaturation = try bounded(.gradeSaturation, 0...2, 1)
+        s.lights = Array((try c.decodeIfPresent([SceneLight].self, forKey: .lights) ?? []).prefix(SceneLight.most))
+        s.roomLight = try bounded(.roomLight, 0...1, 1)
+        s.realShadows = try b(.realShadows) ?? false
         s.screenCorner = try bounded(.screenCorner, 0...0.5, s.screenCorner)
         s.motionDelay = 0 // derived from the intro card when rendering
         self = s
@@ -483,6 +488,7 @@ extension Style: Codable {
             if !handThumb { try c.encode(handThumb, forKey: .handThumb) }
             if !handHold { try c.encode(handHold, forKey: .handHold) }
             if handBoth { try c.encode(handBoth, forKey: .handBoth) }
+            if handTouchScreen { try c.encode(handTouchScreen, forKey: .handTouchScreen) }
         }
         // Always written: a project from before parallax opens flat, so 0 must be told apart.
         try c.encode(bgParallax, forKey: .bgParallax)
@@ -521,6 +527,9 @@ extension Style: Codable {
         if abs(gradeExposure) > 0.001 { try c.encode(gradeExposure, forKey: .gradeExposure) }
         if abs(gradeContrast - 1) > 0.001 { try c.encode(gradeContrast, forKey: .gradeContrast) }
         if abs(gradeSaturation - 1) > 0.001 { try c.encode(gradeSaturation, forKey: .gradeSaturation) }
+        if !lights.isEmpty { try c.encode(lights, forKey: .lights) }
+        if roomLight != 1 { try c.encode(roomLight, forKey: .roomLight) }
+        if realShadows { try c.encode(realShadows, forKey: .realShadows) }
     }
 }
 

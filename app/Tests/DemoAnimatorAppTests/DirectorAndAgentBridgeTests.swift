@@ -300,7 +300,7 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         func keys() -> [CameraKeyframe] { model.shots.first { !$0.isDevice }?.keys ?? [] }
         XCTAssertGreaterThan(keys().map(\.zoom).max() ?? 0, 1.2, "close-ups of the clicks")
         model.setLaptopHand(2)
-        XCTAssertTrue(model.handIsOnTrackpad && model.cameraShowsTrackpad)
+        XCTAssertTrue(model.handIsOnDeck && model.cameraShowsTrackpad)
         XCTAssertLessThan(keys().map(\.zoom).max() ?? 9, 1.1, "the whole laptop, always")
         XCTAssertGreaterThan(keys().map(\.pitch).min() ?? 0, 15)
         model.setLaptopHand(2, trackpad: false)
@@ -318,6 +318,26 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         XCTAssertEqual(model.style.cameraPitchDeg, Hands.deskPitch)
         model.setLaptopHand(0)
         XCTAssertTrue(Hands.cameraIsUntouched(model.style))
+    }
+
+    /// Hands that type: asked for by an agent, told back, saved, undone, and looked down at.
+    func testAnAgentHasTheHandsType() async throws {
+        try XCTSkipUnless(Hands.isAvailable, "the hand's files aren't built (tools/hands)")
+        let model = try await makeLoadedModel(duration: 12, width: 1512, height: 982)
+        AgentBridge.shared.testModels = [model]
+        let id = "live:\(model.agentID)"
+        let types: [[String: Any]] = [["text": "hello", "start": 2, "speed": 9]]
+        let phone = try await callBridge("set_style", args: ["project": id, "device": "iphone-pro", "hand": "light", "hand_types": types])
+        XCTAssertNotNil(phone["error"], "a phone has no keys")
+        XCTAssertTrue(model.typing.isEmpty)
+        _ = try await callBridge("set_style", args: ["project": id, "device": "macbook-pro-14", "hand": "light", "hand_types": types, "hand_touch_screen": true])
+        XCTAssertEqual(model.typing.map(\.text), ["hello"])
+        XCTAssertEqual(model.typing.first?.rate, 9)
+        XCTAssertTrue(model.style.handTouchScreen && model.handIsOnDeck && model.cameraShowsTrackpad)
+        XCTAssertEqual(model.projectFile(savedIn: nil)?.typing, model.typing)
+        _ = try await callBridge("set_style", args: ["project": id, "hand_types": [[String: Any]]()])
+        XCTAssertTrue(model.typing.isEmpty)
+        XCTAssertFalse(model.handIsOnDeck)
     }
 
     /// A hand asked for together with a device goes on the new device, not the one it replaces.

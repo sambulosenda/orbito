@@ -569,13 +569,18 @@ extension AgentBridge {
         var handChange: (() -> Void)?, handCheck: (() throws -> Void)?
         var keepBrand: (() -> Void)?
         if let name = args["template"] as? String {
-            guard let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
-                throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))")
-            }
             parts.append("Template")
-            // A template with cards shows them once they have a name: given here, it's theirs.
-            let name = args["card_name"] as? String
-            changes.append { model.apply(template, cardName: name) }
+            if let template = Template.all.first(where: { $0.name.lowercased() == name.lowercased() }) {
+                // A template with cards shows them once they have a name: given here, it's theirs.
+                let name = args["card_name"] as? String
+                changes.append { model.apply(template, cardName: name) }
+            } else if let saved = model.savedTemplates.last(where: { $0.name.lowercased() == name.lowercased() }) {
+                changes.append { model.apply(saved) }
+            } else {
+                let yours = model.savedTemplates.map(\.name)
+                throw Refusal("BAD_REQUEST", "template is one of \(Template.all.map(\.name).joined(separator: ", "))"
+                    + (yours.isEmpty ? "" : "; or one the user saved: \(yours.joined(separator: ", "))"))
+            }
         }
         if let name = args["look"] as? String {
             guard let look = Look.all.first(where: { $0.name.lowercased() == name.lowercased() }) else {
@@ -725,7 +730,7 @@ extension AgentBridge {
             }
         }
         // A hand holding the phone.
-        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_both", "hand_times"].contains(where: { args[$0] != nil }) {
+        if ["hand", "hand_left", "hand_second", "hand_trackpad", "hand_taps", "hand_hold", "hand_both", "hand_times", "hand_touch_screen", "hand_types"].contains(where: { args[$0] != nil }) {
             var skin: UInt32?
             if let name = args["hand"] as? String {
                 if name == "none" || name.isEmpty {
@@ -743,6 +748,14 @@ extension AgentBridge {
                 taps = t
             }
             let hold = args["hand_hold"] as? Bool, both = args["hand_both"] as? Bool
+            let touch = args["hand_touch_screen"] as? Bool
+            // What the hands type; an empty list: nothing (what the recording had typed too).
+            let types = try (args["hand_types"] as? [Any])?.map { item -> TypedText in
+                guard let o = item as? [String: Any], let text = o["text"] as? String, !text.isEmpty, text.count <= 2000 else {
+                    throw Refusal("BAD_REQUEST", "hand_types is a list of {text, start, speed}: text to type, the recording's second it starts at, and keys a second")
+                }
+                return TypedText(text: text, start: Self.number(o["start"]) ?? 0, rate: Self.number(o["speed"]) ?? TypedText.defaultRate)
+            }
             // Against the device this call leaves it with, once everything is changed: what a
             // refusal undoes.
             let gives = skin.map { $0 != 0 } ?? false
@@ -752,6 +765,9 @@ extension AgentBridge {
                 }
                 if hold == false, !Hands.canOnlyPoint(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
+                }
+                if touch == true || types?.isEmpty == false, !Hands.opensLid(model.style) {
+                    throw Refusal("BAD_REQUEST", "hand_touch_screen and hand_types are for a hand on a 3D laptop.")
                 }
                 if both == true, !Hands.canBeInBoth(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_both (two hands) is for a 3D iPhone Duo.")
@@ -776,7 +792,8 @@ extension AgentBridge {
             handChange = {
                 if let left { model.style.handLeft = left }
                 if Hands.opensLid(model.style) {
-                    model.setLaptopHand(skin ?? model.style.hand, trackpad: second)
+                    model.setLaptopHand(skin ?? model.style.hand, trackpad: second, touch: touch ?? (second == true ? false : nil))
+                    if let types { model.setTyping(types) }
                 } else {
                     if let second { model.style.handPointer = second }
                     if let skin { model.style.hand = skin }
@@ -1060,6 +1077,13 @@ extension AgentBridge {
                 if let gradeSat { model.style.gradeSaturation = gradeSat }
             }
         }
+        // Lights set up round the device, how much of the studio stays on with them, real shadows.
+        if ["light_setup", "lights", "room_light", "real_shadows"].contains(where: { args[$0] != nil }) {
+            var look = LightLook(model.style)
+            do { try look.apply(args) } catch let wrong as LightLook.Wrong { throw Refusal("BAD_LIGHT", wrong.message) }
+            parts.append("Lights")
+            changes.append { look.put(on: &model.style) }
+        }
         // On-screen UI chrome (iOS status bar, macOS browser frame, menu bar, dock, desktop padding).
         let chromeKeys = ["status_bar", "status_bar_time", "browser_frame", "browser_url", "menu_bar", "dock",
                           "screen_padding", "screen_backdrop", "screen_backdrop_color1", "screen_backdrop_color2",
@@ -1274,18 +1298,32 @@ extension AgentBridge {
             parts.append("Pointer")
             changes.append { model.setPointerScale(Float(scale)) }
         }
-        guard !changes.isEmpty else {
+        // Saved as the step leaves it, once that is made; alone, there is no step.
+        let saveAs = (args["save_template"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let saveAs {
+            guard !saveAs.isEmpty else { throw Refusal("BAD_REQUEST", "save_template is the name to save the whole scene under.") }
+            guard !(Template.all.map(\.name) + model.savedTemplates.map(\.name)).contains(where: { $0.lowercased() == saveAs.lowercased() }) else {
+                throw Refusal("BAD_REQUEST", "There's a template called \(saveAs) already: give another name.")
+            }
+        }
+        guard !changes.isEmpty || saveAs != nil else {
             throw Refusal("BAD_REQUEST", "Say what to change: template, look, motion, aspect, background (with color1, color2), device, device_scale, lid_opens, key_light, pointer_scale, or the cards (intro, outro, card_name, tagline, outro_name, outro_tagline, logo).")
         }
         let name = parts.count == 1 ? parts[0] : "Style Change"
-        _ = try await model.agentStep(name, agent: agent, group: group(args)) {
+        if !changes.isEmpty { _ = try await model.agentStep(name, agent: agent, group: group(args)) {
             for change in changes { change() }
             try handCheck?()
             // The preview takes a moment to rebuild for a new shape or template.
             try await Task.sleep(for: .milliseconds(300))
-        }
+        } }
         keepBrand?()
         var r = describe(model)
+        if let saveAs {
+            do { r["saved_template"] = try await model.saveTemplate(named: saveAs)?.name } catch {
+                r["template_not_saved"] = error.localizedDescription
+            }
+        }
+        if !model.savedTemplates.isEmpty { r["user_templates"] = model.savedTemplates.map(\.name) }
         r["motion"] = motionPresets.first { $0.preset == model.motion }?.name
         r["background"] = model.backgroundMode.rawValue
         r["device_scale"] = Double(model.style.deviceScale)
@@ -1359,13 +1397,22 @@ extension AgentBridge {
         } else if Hands.opensLid(st), let skin = Hands.Skin(rawValue: st.hand) {
             r["hand"] = skin.title.lowercased()
             r["hand_left"] = st.handLeft
-            r["hand_trackpad"] = st.handPointer
+            r["hand_trackpad"] = st.handPointer && !st.handTouchScreen
+            if st.handTouchScreen { r["hand_touch_screen"] = true }
+            if !model.typing.isEmpty {
+                r["hand_types"] = model.typing.map { typed -> [String: Any] in
+                    if let keys = typed.recorded { return ["recorded": keys.contains { $0.until != nil } ? "typing" : "shortcuts", "start": r3(Float(typed.start)), "end": r3(Float(typed.end))] }
+                    return ["text": typed.text, "start": r3(Float(typed.start)), "end": r3(Float(typed.end)), "speed": r3(Float(typed.rate))]
+                }
+            }
         }
         if st.vignette > 0 { r["vignette_softness"] = Double(st.vignetteSoftness) }
         r["screen_sharpen"] = r3(st.screenSharpen)
         if abs(st.gradeExposure) > 0.001 || abs(st.gradeContrast - 1) > 0.001 || abs(st.gradeSaturation - 1) > 0.001 {
             r["color_grade"] = ["exposure": r3(st.gradeExposure), "contrast": r3(st.gradeContrast), "saturation": r3(st.gradeSaturation)]
         }
+        if !st.lights.isEmpty { r["lights"] = st.lights.map(\.described); r["room_light"] = r3(st.roomLight) }
+        if st.realShadows { r["real_shadows"] = true }
         var light: [String: Any] = ["brightness": Double(st.envIntensity), "contrast": Double(st.envContrast), "turn": Double(st.envYawDeg),
                                     "tilt": Double(st.envPitchDeg), "as_background": st.envBackground]
         if let picture = model.environmentImage { light["picture"] = picture.path } else {

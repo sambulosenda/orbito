@@ -262,14 +262,15 @@ let toolDefinitions: [[String: Any]] = [
     ],
     [
         "name": "set_style",
-        "description": "The look of a project open in Bezelcut, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: Showcase, Straight, Headline, Feature, Spotlight, Midnight, Vertical, Launch), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
+        "description": "The look of a project open in Bezelcut, in one undo step: the intro and outro cards (name, tagline, icon), a template (the look, motion, placement and ending together: see `template`), a look (Studio, Daylight, Dramatic, Floating, Mirror, Mockup), a motion preset, the shape (16:9, 9:16, 4:5, 1:1, App Store), the background, or the device's size. Changing the shape refits titles and captions to it.",
         "inputSchema": [
             "type": "object",
             "properties": [
                 "project": ["type": "string", "description": "The project open in Bezelcut: \"live\" or \"live:<id>\" from bezelcut_status (open_project opens one)."],
                 "undo_group": ["type": "string", "description": "A name for a change made over several calls (\"Rough cut\"): consecutive calls with the same group are one undo step, until the user edits in between."],
                 "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision (every result reports revision); otherwise STALE_STATE and nothing changes."],
-"template": ["type": "string"],
+"template": ["type": "string", "description": "Showcase, Straight, Headline, Feature, Spotlight, Midnight, Vertical, Launch, Stage; lit rooms: Blinds, Palm Shade, Morning (headline), Poolside, Golden Hour, Neon; Clay; In Hand (a hand plays the taps); with camera shots of their own: Keynote, Orbit, Close-Up, Quick Cuts; Night Reel (9:16, headline); desks: Epic Concrete, Warm Desk, Daylight Desk, Obsidian Desk, Golden Loft, Midnight Studio, Ecosystem Desk. Or one the user saved, by name (the result's user_templates)."],
+                "save_template": ["type": "string", "description": "Saves the whole scene as it is after this call (device, light, background, motion, camera, titles, cards, ending) under this name, for the user to use on any recording. Only when they ask for it."],
                 "look": ["type": "string"],
                 "motion": ["type": "string", "description": "A motion preset name from list_presets."],
                 "aspect": ["type": "string", "description": "16:9, 21:9, 4:3, 3:2, 9:16, 4:5, 3:4, 2:3, 1:1, appstore-886x1920, appstore-1080x1920, appstore-1920x886, appstore-iphone-1290x2796, appstore-ipad-2064x2752, appstore-mac-2880x1800, or custom (with width & height)."],
@@ -301,6 +302,8 @@ let toolDefinitions: [[String: Any]] = [
                 "hand_left": ["type": "boolean", "description": "The left hand holds it, or opens the laptop (default the right; always the right on the Duo)."],
                 "hand_second": ["type": "boolean", "description": "A second hand reaches in to press the taps the thumb can't reach (default true)."],
                 "hand_trackpad": ["type": "boolean", "description": "On a 3D laptop: the hand's finger follows the recording's pointer on the trackpad and presses at the clicks, and two fingers push what's scrolled; it comes and goes with them (default true). With such a hand the camera looks down at the deck, as long as it wasn't moved by hand: the directed move is made again with the whole laptop in every shot, or an untouched camera tilts 28 degrees."],
+                "hand_touch_screen": ["type": "boolean", "description": "On a 3D laptop: a finger touches the screen at each of the recording's clicks, in place of working the trackpad (default false). The hand on that side of the screen does it, so neither arm crosses the picture."],
+                "hand_types": ["type": "array", "items": ["type": "object", "properties": ["text": ["type": "string"], "start": ["type": "number", "description": "The recording's second the first key is pressed at."], "speed": ["type": "number", "description": "Keys a second, 2-14 (default 7)."]], "required": ["text"]], "description": "On a 3D laptop with a `hand`: what both hands type on its keyboard, each key by the finger a typist has for it. Time it to what appears on the screen. Replaces what was typed before (a Mac recording's own typing too); an empty list: nothing. The camera then looks down at the deck, as with hand_trackpad."],
                 "hand_taps": ["type": "string", "enum": ["both", "thumb", "finger"], "description": "Whose fingers press the taps. both (default): the holding hand's thumb where it reaches, the other hand's finger elsewhere. thumb: the far taps show as ripples only. finger: the other hand presses them all and the holding hand only holds."],
                 "hand_hold": ["type": "boolean", "description": "true (default): the hand holds the phone or iPad. false: the device floats and only a pointing hand reaches in for each tap (`hand_left`: the left one) and leaves again; without taps no hand is seen."],
                 "hand_both": ["type": "boolean", "description": "iPhone Duo only: true holds it in two hands while it lies open (open or book, 100 degrees or more), one on each half; shut, it is in the right hand (default false: the right hand only). Taps on the open phone then show as ripples only: no finger is free."],
@@ -353,6 +356,10 @@ let toolDefinitions: [[String: Any]] = [
                 "exposure": ["type": "number", "description": "-2 to 2 EV (0 neutral): exposure grading across the whole frame."],
                 "contrast": ["type": "number", "description": "0.5 to 1.5 (1 neutral): contrast grading across the whole frame."],
                 "saturation": ["type": "number", "description": "0 to 2 (1 neutral, 0 monochrome): colour saturation grading across the whole frame."],
+                "light_setup": LightLook.setupSchema,
+                "lights": LightLook.lightsSchema,
+                "room_light": LightLook.roomSchema,
+                "real_shadows": LightLook.shadowsSchema,
                 "status_bar": ["type": "string", "enum": ["off", "auto", "light", "dark"], "description": "Draws a clean transparent iOS status bar (9:41, signal, Wi-Fi, battery) directly on the 3D screen. auto picks light or dark ink from the top of the recording."],
                 "status_bar_time": ["type": "string", "description": "Clock text shown in the status bar or menu bar (default \"9:41\")."],
                 "browser_frame": ["type": "string", "enum": ["off", "light", "dark"], "description": "Wraps a web/SaaS recording in a macOS browser toolbar with traffic lights and URL pill."],
@@ -901,6 +908,10 @@ let toolDefinitions: [[String: Any]] = [
                 "exposure": ["type": "number", "description": "-2..2 EV colour grading exposure."],
                 "contrast": ["type": "number", "description": "0.5..1.5 colour grading contrast."],
                 "saturation": ["type": "number", "description": "0..2 colour grading saturation."],
+                "light_setup": LightLook.setupSchema,
+                "lights": LightLook.lightsSchema,
+                "room_light": LightLook.roomSchema,
+                "real_shadows": LightLook.shadowsSchema,
                 "status_bar": ["type": "string", "enum": ["off", "auto", "light", "dark"]],
                 "browser_frame": ["type": "string", "enum": ["off", "light", "dark"]],
                 "browser_url": ["type": "string"],
@@ -2178,6 +2189,9 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
             if let v = (args["exposure"] as? NSNumber)?.floatValue { options.style.gradeExposure = min(max(v, -2), 2) }
             if let v = (args["contrast"] as? NSNumber)?.floatValue { options.style.gradeContrast = min(max(v, 0.5), 1.5) }
             if let v = (args["saturation"] as? NSNumber)?.floatValue { options.style.gradeSaturation = min(max(v, 0), 2) }
+            var lightLook = LightLook(options.style)
+            try lightLook.apply(args)
+            lightLook.put(on: &options.style)
             if let sb = args["status_bar"] as? String, let mode = ScreenChrome.StatusBarStyle(rawValue: sb) {
                 options.screenChrome.statusBar = mode
             }

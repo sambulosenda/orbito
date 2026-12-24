@@ -26,6 +26,7 @@ extension AppModel {
         var crop: CropSettings
         var censors: [Censor]
         var hands: [HandClip] = []
+        var typing: [TypedText] = []
         var touches: TouchSet
         var edits: EditList?
         var trim = Trim()
@@ -71,7 +72,7 @@ extension AppModel {
     var snapshot: Snapshot {
         Snapshot(clips: footage?.clips ?? [], motion: motion, aspect: aspect, customSize: customSize, backgroundMode: backgroundMode, color1: color1, color2: color2,
                  backgroundImage: backgroundImage, backgroundVideo: backgroundVideo, style: style, audio: audio, titles: titles, cards: cards,
-                 shots: shots, crop: crop, censors: censors, hands: hands, touches: touches, edits: edits, trim: trim,
+                 shots: shots, crop: crop, censors: censors, hands: hands, typing: typing, touches: touches, edits: edits, trim: trim,
                  stillDuration: preview.isStill ? preview.stillDuration : nil,
                  extraTracks: extraTracks, primaryPlacement: primaryPlacement, primaryVisibleEnd: primaryVisibleEnd,
                  rotationMarkers: rotationMarkers, foldMarkers: foldMarkers, outerVideo: outerVideo, outerVideoOffset: outerVideoOffset,
@@ -187,6 +188,8 @@ extension AppModel {
             (a.shadowSoftness != b.shadowSoftness || a.shadowOpacity != b.shadowOpacity || a.lightAngleDeg != b.lightAngleDeg
                 || a.shadowBelow != b.shadowBelow || a.shadowDistance != b.shadowDistance || a.shadowTinted != b.shadowTinted
                 || a.shadowTint != b.shadowTint, "Shadow"),
+            (a.lights != b.lights || a.roomLight != b.roomLight, "Lights"),
+            (a.realShadows != b.realShadows, "Real Shadows"),
             (a.glow != b.glow || a.glowColor != b.glowColor, "Glow"),
             (a.cameraYawDeg != b.cameraYawDeg || a.cameraPitchDeg != b.cameraPitchDeg || a.cameraPanX != b.cameraPanX
                 || a.cameraPanY != b.cameraPanY || a.cameraDistance != b.cameraDistance || a.cameraLens != b.cameraLens, "Camera"),
@@ -204,7 +207,7 @@ extension AppModel {
             (a.bgGrain != b.bgGrain || a.grainWholeFrame != b.grainWholeFrame, "Grain"),
             (a.vignette != b.vignette || a.vignetteSoftness != b.vignetteSoftness, "Vignette"),
             (a.hand != b.hand || a.handLeft != b.handLeft || a.handPointer != b.handPointer || a.handThumb != b.handThumb
-                || a.handHold != b.handHold || a.handBoth != b.handBoth, "Hand"),
+                || a.handHold != b.handHold || a.handBoth != b.handBoth || a.handTouchScreen != b.handTouchScreen, "Hand"),
             (a.motionSpeed != b.motionSpeed || a.motionBounce != b.motionBounce || a.motionDelay != b.motionDelay, "Motion"),
             (a.motionBlur != b.motionBlur || a.lensBlur != b.lensBlur || a.focusOffset != b.focusOffset || a.bloom != b.bloom
                 || a.bloomThreshold != b.bloomThreshold || a.bloomSpread != b.bloomSpread || a.reflection != b.reflection, "Effects"),
@@ -288,6 +291,7 @@ extension AppModel {
             return a.shots.count < b.shots.count ? "Add Camera Move" : a.shots.count > b.shots.count ? "Delete Camera Move" : "Camera Move Change"
         }
         if a.censors != b.censors { return "Blur" }
+        if a.typing != b.typing { return a.typing.count < b.typing.count ? "Add Typing" : a.typing.count > b.typing.count ? "Delete Typing" : "Typing Change" }
         if a.hands != b.hands { return a.hands.count < b.hands.count ? "Add Hand" : a.hands.count > b.hands.count ? "Delete Hand" : "Hand Change" }
         if a.crop != b.crop { return "Crop" }
         if a.touches != b.touches { return "Taps" }
@@ -452,6 +456,7 @@ extension AppModel {
         crop = s.crop
         censors = s.censors
         hands = s.hands
+        typing = s.typing
         touches = s.touches
         extraTracks = s.extraTracks
         primaryPlacement = s.primaryPlacement
@@ -536,6 +541,7 @@ extension AppModel {
         edits = nil
         censors = []
         hands = []
+        typing = []
         // What was made for the last recording doesn't follow to this one: its titles, camera
         // and device moves, sounds, cards and crop. (The look, motion and format carry over.)
         titles = []

@@ -253,6 +253,14 @@ pub struct Style {
     pub grade_exposure: f32,
     pub grade_contrast: f32,
     pub grade_saturation: f32,
+    /// Lights set up round the scene by hand (see `lights`); none on by default.
+    pub lights: [crate::lights::SceneLight; crate::lights::MAX_LIGHTS],
+    /// How much of the scene's own light is left on while any of them is (0..1): the backdrop and
+    /// the devices, not their screens.
+    pub room_light: f32,
+    /// The key light's shadow is cast by the devices and hands themselves, on each other and on
+    /// what is behind, in place of a soft outline of the device.
+    pub real_shadows: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -463,6 +471,9 @@ impl Default for Style {
             grade_exposure: 0.0,
             grade_contrast: 1.0,
             grade_saturation: 1.0,
+            lights: [Default::default(); crate::lights::MAX_LIGHTS],
+            room_light: 1.0,
+            real_shadows: false,
         }
     }
 }

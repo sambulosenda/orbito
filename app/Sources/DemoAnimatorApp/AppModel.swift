@@ -83,6 +83,8 @@ final class AppModel {
     var lookImages: [String: CGImage] = [:]
     /// Stills for the template cards, by template name: its look and where it rests the device.
     var templateImages: [String: CGImage] = [:]
+    /// The style before the last template and as it left it (see `styleBeforeTemplate`).
+    @ObservationIgnored var lastTemplate: (before: Style, after: Style)?
     @ObservationIgnored var lookPoster: CGImage?
     /// The device under each studio light, for the Scene tab's tiles (see `refreshStudioImages`).
     var studioImages: [Studio: CGImage] = [:]
@@ -238,6 +240,8 @@ final class AppModel {
     var censors: [Censor] = [] { didSet { pushCensors() } }
     /// The times a hand is in the picture for, in recording time; none: throughout.
     var hands: [HandClip] = [] { didSet { pushHands() } }
+    /// What the hands type on a laptop's keyboard.
+    var typing: [TypedText] = [] { didSet { pushHands() } }
     var scanningPrivacy = false
     var privacyStatus = ""
     /// When redrawing, the zoom move to update (nil: add a new one).
@@ -441,7 +445,7 @@ final class AppModel {
         if let template {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = template.name
-            var shown = template.style(from: style, aspect: aspect, wideDevice: deviceIsWide)
+            var shown = template.style(from: styleBeforeTemplate, aspect: aspect, wideDevice: deviceIsWide)
             if template.choreography == .ecosystemDesk, hasMultipleDevices {
                 // Preview the same physical layout as Apply without retiming the project on hover.
                 var placement = primaryPlacement
@@ -468,7 +472,8 @@ final class AppModel {
             preview.setMotion(template.motion)
             preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
                                               wideDevice: deviceIsWide), cards: cards)
-            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion))
+            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion,
+                                                    computer: deviceIsWide))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
             livePreviewName = nil
@@ -931,7 +936,7 @@ final class AppModel {
                              color1: color(file.color1), color2: color(file.color2), backgroundImage: file.backgroundImage,
                              backgroundVideo: file.backgroundVideo,
                              style: file.style, audio: file.audio, titles: file.titles, cards: file.cards,
-                             shots: file.shots, crop: file.crop, censors: file.censors, hands: file.hands ?? [], touches: file.touches,
+                             shots: file.shots, crop: file.crop, censors: file.censors, hands: file.hands ?? [], typing: file.typing ?? [], touches: file.touches,
                              edits: file.edits, trim: trim(start: file.trimStart, end: file.trimEnd),
                              extraTracks: file.extraTracks ?? [],
                              primaryPlacement: file.primaryPlacement ?? PrimaryPlacement(),

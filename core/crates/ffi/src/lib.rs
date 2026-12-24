@@ -179,6 +179,9 @@ pub struct Style {
     /// An iPhone Duo that lies open is in two hands, one on each half. (Shut it is in one.)
     #[uniffi(default = false)]
     pub hand_both: bool,
+    /// A laptop's hand touches its screen, for each touch, in place of working the trackpad.
+    #[uniffi(default = false)]
+    pub hand_touch_screen: bool,
     /// How far the background answers the camera as a distant backdrop would, 0 (flat) ..1.
     #[uniffi(default = 0.0)]
     pub bg_parallax: f32,
@@ -236,6 +239,102 @@ pub struct Style {
     pub grade_contrast: f32,
     #[uniffi(default = 1.0)]
     pub grade_saturation: f32,
+    /// Lights set up round the device by hand (the first five count), none by default; how much
+    /// of the scene's own light stays on with them (0..1); and the scene's own shadow cast by
+    /// the devices and hands themselves.
+    #[uniffi(default = [])]
+    pub lights: Vec<SceneLight>,
+    #[uniffi(default = 1.0)]
+    pub room_light: f32,
+    #[uniffi(default = false)]
+    pub real_shadows: bool,
+}
+
+/// What a light shines through.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, uniffi::Enum)]
+pub enum LightPattern {
+    None,
+    Blinds,
+    Window,
+    Palm,
+    Branches,
+    Water,
+}
+
+/// One light, aimed at the main device (see the engine's `SceneLight`). Angles in degrees,
+/// lengths in half device heights.
+#[derive(Clone, Copy, Debug, uniffi::Record)]
+pub struct SceneLight {
+    #[uniffi(default = true)]
+    pub on: bool,
+    /// Round the device: 0 in front, 90 its right; and over it: 90 straight above.
+    #[uniffi(default = -40.0)]
+    pub yaw_deg: f32,
+    #[uniffi(default = 40.0)]
+    pub pitch_deg: f32,
+    #[uniffi(default = 5.0)]
+    pub distance: f32,
+    /// The lamp's radius: what makes its shadows soft.
+    #[uniffi(default = 0.35)]
+    pub size: f32,
+    /// The beam's angle, and how soft its edge is.
+    #[uniffi(default = 60.0)]
+    pub spread_deg: f32,
+    #[uniffi(default = 0.5)]
+    pub edge: f32,
+    pub color: Rgb,
+    #[uniffi(default = 1.0)]
+    pub intensity: f32,
+    #[uniffi(default = 0.85)]
+    pub shadow: f32,
+    /// Where it is aimed, off the device's middle (up is positive).
+    #[uniffi(default = 0.0)]
+    pub aim_x: f32,
+    #[uniffi(default = 0.0)]
+    pub aim_y: f32,
+    pub pattern: LightPattern,
+    #[uniffi(default = 1.0)]
+    pub pattern_size: f32,
+    #[uniffi(default = 0.0)]
+    pub pattern_angle_deg: f32,
+    /// How blurred the pattern is, and how fast it stirs (0 still).
+    #[uniffi(default = 0.3)]
+    pub pattern_soft: f32,
+    #[uniffi(default = 0.0)]
+    pub pattern_speed: f32,
+}
+
+fn map_lights(from: &[SceneLight]) -> [engine::SceneLight; engine::MAX_LIGHTS] {
+    let mut all = [engine::SceneLight::default(); engine::MAX_LIGHTS];
+    for (to, l) in all.iter_mut().zip(from) {
+        // (Numbers out of bounds are the engine's to hold.)
+        *to = engine::SceneLight {
+            on: l.on,
+            yaw_deg: if l.yaw_deg.is_finite() { l.yaw_deg } else { 0.0 },
+            pitch_deg: if l.pitch_deg.is_finite() { l.pitch_deg } else { 0.0 },
+            distance: l.distance,
+            size: l.size,
+            spread_deg: l.spread_deg,
+            edge: l.edge,
+            color: [l.color.r, l.color.g, l.color.b],
+            intensity: l.intensity,
+            shadow: l.shadow,
+            aim: [l.aim_x, l.aim_y],
+            pattern: match l.pattern {
+                LightPattern::None => engine::LightPattern::None,
+                LightPattern::Blinds => engine::LightPattern::Blinds,
+                LightPattern::Window => engine::LightPattern::Window,
+                LightPattern::Palm => engine::LightPattern::Palm,
+                LightPattern::Branches => engine::LightPattern::Branches,
+                LightPattern::Water => engine::LightPattern::Water,
+            },
+            pattern_size: l.pattern_size,
+            pattern_angle_deg: l.pattern_angle_deg,
+            pattern_soft: l.pattern_soft,
+            pattern_speed: l.pattern_speed,
+        };
+    }
+    all
 }
 
 /// Time-of-day lighting mood override for 3D desk stages.
@@ -738,6 +837,18 @@ pub struct HandSpan {
     pub end: f64,
 }
 
+/// A key the hands press on a laptop's keyboard (the same clock as touches).
+#[derive(Clone, Debug, PartialEq, uniffi::Record)]
+pub struct TypedKey {
+    pub t: f64,
+    /// What it types: one character ("\n" return, "\t" tab, "\u{8}" delete, "\u{1b}" esc, and
+    /// ← → ↑ ↓). One that no key types is left out.
+    pub key: String,
+    /// What is held with it: 1 command, 2 control, 4 option, 8 shift, added up.
+    #[uniffi(default = 0)]
+    pub held: u8,
+}
+
 /// A rectangle blurred out between two video times (the same clock as touches).
 #[derive(Clone, Copy, Debug, uniffi::Record)]
 pub struct CensorRegion {
@@ -1182,6 +1293,9 @@ impl From<Style> for engine::Style {
             grade_exposure: if s.grade_exposure.is_finite() { s.grade_exposure.clamp(-2.0, 2.0) } else { 0.0 },
             grade_contrast: if s.grade_contrast.is_finite() { s.grade_contrast.clamp(0.5, 1.5) } else { 1.0 },
             grade_saturation: if s.grade_saturation.is_finite() { s.grade_saturation.clamp(0.0, 2.0) } else { 1.0 },
+            lights: map_lights(&s.lights),
+            room_light: if s.room_light.is_finite() { s.room_light.clamp(0.0, 1.0) } else { 1.0 },
+            real_shadows: s.real_shadows,
         }
     }
 }
@@ -1508,6 +1622,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 hand_thumb: true,
                 hand_hold: true,
                 hand_both: false,
+                hand_touch_screen: false,
                 bg_parallax: d.bg_parallax,
                 clay: d.clay,
                 clay_color: Rgb { r: d.clay_color[0], g: d.clay_color[1], b: d.clay_color[2] },
@@ -1538,6 +1653,9 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 grade_exposure: d.grade_exposure,
                 grade_contrast: d.grade_contrast,
                 grade_saturation: d.grade_saturation,
+                lights: Vec::new(),
+                room_light: d.room_light,
+                real_shadows: d.real_shadows,
             }
         },
         bg_top: Rgb { r: c.bg_top[0], g: c.bg_top[1], b: c.bg_top[2] },
@@ -1692,6 +1810,12 @@ impl FrameRenderer {
     /// Replaces the times the hands are in the picture for; with none they are there throughout.
     pub fn set_hand_spans(&self, spans: Vec<HandSpan>) {
         self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_hand_spans(spans.into_iter().map(|s| [s.start, s.end]).collect());
+    }
+
+    /// Replaces what the hands type on a laptop's keyboard, with the style's hand.
+    pub fn set_typing(&self, keys: Vec<TypedKey>) {
+        let keys: Vec<_> = keys.iter().filter_map(|k| Some(engine::type_hand::TypedKey { t: k.t, key: k.key.chars().next()?, held: k.held })).collect();
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).set_typing(&keys);
     }
 
     /// Replaces the blurred-out regions.
@@ -2469,6 +2593,11 @@ fn device_model(id: &str, band: WatchBand) -> Option<Arc<engine::model::DeviceMo
             eprintln!("[device-model] no folder set; can't load {id}");
             None
         }
+        // (an id is a name in that folder: a project or template from elsewhere can't lead out of it)
+        Some(_) if id.contains('/') || id.contains("..") => {
+            eprintln!("[device-model] not a model's name: {id}");
+            None
+        }
         Some(dir) => {
             let path = dir.join(format!("{id}.glb"));
             match engine::model::DeviceModel::load(&path) {
@@ -2489,7 +2618,7 @@ static HAND_FOLDER: Mutex<Option<String>> = Mutex::new(None);
 /// Where the hand's files are (`tools/hands` writes them): `hand_r.glb`, `hand_detail.png`,
 /// `hand_<skin>.png` for each skin (any of the pictures may be a JPEG), `grip.txt` and one more
 /// `grip_<phone>.txt` for each other phone, `side*.txt` for those on their sides, `tablet_*.txt`,
-/// `duo*.txt`, `lid.txt`, `trackpad.txt` and `pointer.txt`. Set once at launch; without it no style shows a hand.
+/// `duo*.txt`, `lid.txt`, `trackpad.txt`, `keyboard.txt` and `pointer.txt`. Set once at launch; without it no style shows a hand.
 #[uniffi::export]
 pub fn set_hand_folder(path: String) {
     *HAND_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = if path.is_empty() { None } else { Some(path) };
@@ -2512,6 +2641,7 @@ struct HandConfig {
     /// The holding hand's thumb presses the touches it can reach.
     thumb: bool,
     /// No hand holds the device: the pointing one (then the left if `left`) presses every touch.
+    /// A laptop's touches the screen.
     points: bool,
     /// Two hands hold an open Duo.
     both: bool,
@@ -2521,6 +2651,8 @@ struct HandConfig {
 const LID: &str = "lid.txt";
 /// And of the same hand on its trackpad.
 const TRACKPAD: &str = "trackpad.txt";
+/// And of either hand on its keyboard.
+const KEYBOARD: &str = "keyboard.txt";
 
 /// The hand a style asks for: only round a 3D phone or tablet, or to open a laptop and use it. `aspect` is the screen's: a phone
 /// turned on its side and a tablet are held by their side edge.
@@ -2544,7 +2676,7 @@ fn hand_for(style: &Style, aspect: f32) -> Option<HandConfig> {
     }
     if matches!(style.device_size, DeviceSize::Laptop | DeviceSize::Laptop16 | DeviceSize::LaptopOled | DeviceSize::Laptop16Oled) {
         // Nothing to hold: the hand opens the lid, and is on the trackpad while the pointer moves.
-        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer, thumb: false, points: false, both: false });
+        return Some(HandConfig { folder, skin, size: style.device_size, grip: LID, left: style.hand_left, pointer: style.hand_pointer && !style.hand_touch_screen, thumb: false, points: style.hand_touch_screen, both: false });
     }
     let (upright, sideways) = match style.device_size {
         DeviceSize::Pro => ("grip.txt", "side.txt"),
@@ -2594,6 +2726,9 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
             thumb: false,
             pointer: Some((read(LID)?, c.left)),
             trackpad: if c.pointer { Some(read(TRACKPAD)?) } else { None },
+            // (a folder of before there was typing has none)
+            keyboard: read(KEYBOARD).ok(),
+            touch: if c.points { Some(read("pointer.txt")?) } else { None },
             device_height: 0.212,
             skin_rgba: &skin.0,
             detail_rgba: &assets.detail.0,
@@ -2614,6 +2749,8 @@ fn apply_hand(engine: &mut Engine, hand: Option<&HandConfig>) -> Result<(), Stri
         thumb: c.thumb,
         pointer,
         trackpad: None,
+        keyboard: None,
+        touch: None,
         device_height,
         skin_rgba: &skin.0,
         detail_rgba: &assets.detail.0,

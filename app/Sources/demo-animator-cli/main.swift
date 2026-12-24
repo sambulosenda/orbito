@@ -157,6 +157,15 @@ if let v = take("--hand-taps") {
     guard let taps = Hands.Taps(rawValue: v.lowercased()) else { print("--hand-taps needs both, thumb or finger"); exit(2) }
     taps.apply(to: &options.style)
 }
+// --touch-screen: a laptop's hand touches its screen at the taps, not the trackpad.
+if let i = args.firstIndex(of: "--touch-screen") { options.style.handTouchScreen = true; args.remove(at: i) }
+// --type SECONDS[:SPEED],TEXT (repeatable): both hands type it on the laptop, SPEED keys a second.
+var typed: [TypedText] = []
+while let spec = take("--type") {
+    let parts = spec.split(separator: ",", maxSplits: 1).map(String.init), when = (parts.first ?? "").split(separator: ":").compactMap { Double($0) }
+    guard parts.count == 2, (1...2).contains(when.count) else { print("--type needs SECONDS[:SPEED],TEXT"); exit(2) }
+    typed.append(TypedText(text: parts[1], start: when[0], rate: when.count > 1 ? when[1] : TypedText.defaultRate))
+}
 var handClips: [HandClip] = []
 while let spec = take("--hand-at") {
     let span = spec.split(separator: "-").compactMap { Double($0) }
@@ -291,6 +300,14 @@ if let v = float("--sharpen") { options.style.screenSharpen = min(max(v, 0), 1) 
 if let v = float("--exposure") { options.style.gradeExposure = min(max(v, -2), 2) }
 if let v = float("--contrast") { options.style.gradeContrast = min(max(v, 0.5), 1.5) }
 if let v = float("--saturation") { options.style.gradeSaturation = min(max(v, 0), 2) }
+if let name = take("--light-setup") {
+    guard let setup = LightSetup(rawValue: name) else {
+        print("--light-setup expects one of: \(LightSetup.allCases.map(\.rawValue).joined(separator: ", "))"); exit(2)
+    }
+    setup.put(on: &options.style)
+}
+if let v = float("--room-light") { options.style.roomLight = min(max(v, 0), 1) }
+if let i = args.firstIndex(of: "--real-shadows") { options.style.realShadows = true; args.remove(at: i) }
 if let hex = take("--custom-color") {
     guard let rgb = Rgb(hex: hex) else { print("--custom-color expects #RRGGBB"); exit(2) }
     options.style.customFinish = true
@@ -398,7 +415,7 @@ if let m = take("--preset") {
     options.motion = found.preset
 }
 guard args.count == 2 else {
-    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--width PX --height PX] [--window A-B] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|silk|flow|sweep|rays|orbs|horizon] [--bg-speed 0.25..3] [--bg-intensity 0.1..2] [--parallax 0..1] [--grain 0..1] [--hand fair|light|medium|brown|dark|deep] [--hand-left] [--hand-points] [--hand-both] [--no-second-hand] [--no-trackpad] [--hand-taps both|thumb|finger] [--hand-at A-B] [--grain-all] [--bg-even]\n  [--vignette 0..1] [--vignette-softness 0..1]\n  [--lid SECONDS:DEGREES[:TAKES],...  a laptop's lid: 0 shut, 101 open, to 135]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--scene PACK_DIR [--scene-screen ID] [--scene-also FILE] [--scene-brightness 0..1.5]]   play it in a pre-rendered scene\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
+    print("usage: demo-animator-cli <input> <output.mp4|gif|png> [--res 4k|1080p] [--codec hevc|h264] [--seconds N] [--preset NAME] [--aspect A] [--width PX --height PX] [--window A-B] [--fps N]\n  [--bg auto|gradient|solid|image|blur] [--color1 #RRGGBB] [--color2 #RRGGBB] [--bg-image PATH]\n  [--bg-motion none|aurora|silk|flow|sweep|rays|orbs|horizon] [--bg-speed 0.25..3] [--bg-intensity 0.1..2] [--parallax 0..1] [--grain 0..1] [--hand fair|light|medium|brown|dark|deep] [--hand-left] [--hand-points] [--hand-both] [--no-second-hand] [--no-trackpad] [--touch-screen] [--type SECONDS[:SPEED],TEXT] [--hand-taps both|thumb|finger] [--hand-at A-B] [--grain-all] [--bg-even]\n  [--vignette 0..1] [--vignette-softness 0..1]\n  [--lid SECONDS:DEGREES[:TAKES],...  a laptop's lid: 0 shut, 101 open, to 135]\n  [--scale 0.3..0.95] [--shadow-soft 0..1] [--shadow-opacity 0..1] [--light-angle DEG]\n  [--reflection 0..1] [--flat] [--speed 0.5..2] [--bounce 0..1] [--ten-bit (HEVC Main 10)] [--watermark]\n  [--detect-taps | --taps log.json] [--ripple-size 0..1] [--hide-dots] [--auto-zoom 0..1] [--zoom-hold S]\n  [--music FILE] [--music-volume 0..1] [--music-fade-in S] [--music-fade-out S] [--music-offset S] [--recording-volume 0..1] [--no-duck]\n  [--title TEXT [--title-start S] [--title-duration S] [--title-size 0..0.2] [--title-position top|middle|bottom] [--title-anim fade|rise|pop|slide|focus|reveal] [--title-bg none|pill|box] [--title-depth front|back|scene]]\n  [--intro NAME] [--outro NAME] [--tagline TEXT] [--cta TEXT (outro's line)] [--intro-length S] [--outro-length S] [--logo PNG]\n  [--camera orbit@A-B[:AMOUNT] | push-in | pull-back | sweep | zoom@A-B:X,Y,W,H]   camera moves (repeatable)\n  [--crop T,B,L,R | --hide-status-bar] [--censor X,Y,W,H[@A-B]] [--find-private]   privacy\n  [--cut A-B] [--clip-speed A-B:X] [--freeze T:SECONDS]   edits, in recording seconds (repeatable); --start/--end then apply to the edited video\n  [--scene PACK_DIR [--scene-screen ID] [--scene-also FILE] [--scene-brightness 0..1.5]]   play it in a pre-rendered scene\n  [--start S] [--end S]   trim, in seconds of the input\n  input: video (mov, mp4) or screenshot (png, jpg, heic); --duration S for screenshots (default 6)\n  output: .mp4 video, .gif (--gif-fps 10..30, --gif-width PX, capped at 15 MB) or .png still (--still-time S, default: final pose)\n  aspects: \(OutputAspect.allCases.map(\.rawValue).joined(separator: ", "))\n  presets: \(motionPresets.map(\.name).joined(separator: ", "))")
     exit(2)
 }
 let input = URL(fileURLWithPath: args[0])
@@ -463,6 +480,7 @@ do {
     }
     options.censors = censorRegions(manualCensors, edits: options.edits)
     options.handSpans = handSpans(handClips, edits: options.edits)
+    options.typing = Typing.keys(typed, edits: options.edits)
     if let log = tapsLog {
         // The recording's own size: a log in pixels is in those, not in the poster thumbnail's.
         options.touches = try TouchImport.load(URL(fileURLWithPath: log), videoSize: try await MediaInput.load(input).pixelSize())

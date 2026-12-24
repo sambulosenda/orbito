@@ -13,8 +13,10 @@ mod hardware;
 mod keyfont;
 pub mod laptop;
 pub mod laptop_model;
+pub mod lights;
 mod lid_hand;
 mod pad_hand;
+pub mod type_hand;
 pub mod measured;
 pub mod phone_model;
 mod galaxy_model;
@@ -46,6 +48,7 @@ pub use palette::Rgb;
 pub use plate::{PlateFrame, PlateScreen};
 pub use camera::{CameraKey, CameraMove, Ease, MoveKind};
 pub use duo::{DuoPose, FoldMarker};
+pub use lights::{LightPattern, SceneLight, MAX_LIGHTS};
 pub use overlay::{Anim, Depth, OverlayLayer, Piece};
 pub use stage::{Stage, StageMood};
 pub use touch::{TouchPoint, TouchTrack};
@@ -169,6 +172,10 @@ struct Globals {
     half_a: [[f32; 4]; 4],
     half_b: [[f32; 4]; 4],
     half_box: [f32; 4],
+    /// A laptop's keys that are down: across, along, half as wide, how far down;
+    keys: [[f32; 4]; 4],
+    /// and half of each from back to front.
+    keys_deep: [f32; 4],
 }
 
 /// A hand to hold the main device (see `hand.rs`).
@@ -190,6 +197,10 @@ pub struct HandSetup<'a> {
     pub pointer: Option<(hand::Pointer, bool)>,
     /// A laptop's: the same hand on its trackpad, following the recording's pointer.
     pub trackpad: Option<hand::Pointer>,
+    /// And on its keyboard, where both hands type (`Engine::set_typing`).
+    pub keyboard: Option<hand::Pointer>,
+    /// Or it touches the laptop's screen, for each of the touches: not the trackpad then.
+    pub touch: Option<hand::Pointer>,
     /// The device's real height in metres: the pointing hand is sized to it.
     pub device_height: f32,
     /// The skin's colour: sRGB pixels, rows from the top, four bytes each.
@@ -245,8 +256,22 @@ struct GpuPointer {
     pose: hand::Pointer,
     /// How it is on a laptop's trackpad.
     pad: Option<hand::Pointer>,
+    /// And on its keyboard.
+    keys: Option<hand::Pointer>,
+    /// How it touches a laptop's screen, as `own` and `limbs`.
+    touch: Option<(Vec<mesh::Vertex>, Vec<hand::Limb>)>,
+    touch_pose: Option<hand::Pointer>,
     /// Where it was last drawn (rounded), and the mesh there; none while it is out of the picture.
     mesh: std::sync::Mutex<(Option<Vec<i32>>, Option<GpuMesh>)>,
+    /// The same for the other hand, that types with it and touches the screen's far side.
+    other: std::sync::Mutex<(Option<Vec<i32>>, Option<GpuMesh>)>,
+}
+
+impl GpuPointer {
+    /// The file a laptop's hand has its first pose from.
+    fn first(&self, o: &pad_hand::LaptopHand) -> &hand::Pointer {
+        self.touch_pose.as_ref().filter(|_| o.screen.is_some()).unwrap_or(&self.pose)
+    }
 }
 
 /// How far past the device a hand's shadow limbs go, in the device's units.
@@ -255,7 +280,7 @@ fn shadow_reach(limbs: &[[f32; 4]; 8], widths: &[[f32; 4]; 2]) -> f32 {
 }
 
 /// The most finger bones that cast shadows (see `Globals::limb_a`).
-const MAX_LIMBS: usize = 40;
+const MAX_LIMBS: usize = 48;
 
 struct GpuMesh {
     vertices: wgpu::Buffer,
@@ -327,6 +352,9 @@ pub struct Engine {
     phone_pipe: wgpu::RenderPipeline,
     screen_pipe: wgpu::RenderPipeline,
     hand_layout: wgpu::BindGroupLayout,
+    shadow_map_layout: wgpu::BindGroupLayout,
+    /// Lights set up by hand and real shadows, made when a scene first has them.
+    lights: std::sync::OnceLock<lights::Lights>,
     hand_sampler: wgpu::Sampler,
     hand_pipe: wgpu::RenderPipeline,
     /// The hand holding the main device, if one is.
@@ -356,6 +384,8 @@ pub struct Engine {
     /// hand on a laptop's trackpad does for all that.
     scroll: Option<TouchTrack>,
     pad_plan: pad_hand::Plan,
+    /// What the hands type on a laptop.
+    typing: type_hand::Plan,
     /// Added to output time to get input-video time (the trim start).
     touch_offset: f64,
     /// Radius of recorded touch indicators, in screen heights (for hiding them).
@@ -482,6 +512,10 @@ const MAX_CENSORS: usize = 32;
 const FLOOR_GAP: f32 = 0.05;
 /// How much longer a laptop's lens is than a phone's (see `globals_at`).
 const LAPTOP_LENS: f32 = 1.7;
+/// How far behind a device standing on a floor the studio's wall is, for lights set up by hand.
+const SWEEP_WALL: f32 = 2.6;
+/// How much further off lamps stand from a laptop than from a phone (`lights::Surroundings::spread`).
+const LAPTOP_LAMPS: f32 = 1.7;
 
 impl Engine {
     pub fn new(cfg: EngineConfig) -> Result<Self, EngineError> {
@@ -518,7 +552,7 @@ impl Engine {
         let scene_format = LINEAR;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("scene"),
-            source: wgpu::ShaderSource::Wgsl(include_str!("scene.wgsl").into()),
+            source: wgpu::ShaderSource::Wgsl(concat!(include_str!("scene.wgsl"), include_str!("lights.wgsl")).into()),
         });
 
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
@@ -1274,6 +1308,7 @@ impl Engine {
             pointer_height: 0.0,
             scroll: None,
             pad_plan: Default::default(),
+            typing: Default::default(),
             touch_offset: 0.0,
             indicator_radius: 0.03,
             dims,
@@ -1304,6 +1339,8 @@ impl Engine {
             phone_pipe,
             screen_pipe,
             hand_layout,
+            shadow_map_layout,
+            lights: std::sync::OnceLock::new(),
             hand_sampler,
             hand_pipe,
             hand: None,
@@ -1701,8 +1738,86 @@ impl Engine {
         hand::Held { shift: duo::fingers_round(self.duo_screens(t).0.fold_deg), away: hand::away(&spans, at), loose: hand::easing(&spans, &self.touches, at), ..hand::Held::REST }
     }
 
-    /// The hand of a laptop at `t`, while it is in the picture: it opens the lid, and works the
-    /// trackpad.
+    /// The hands of a laptop at `t`, while they are in the picture: the one that opens the lid and
+    /// works the trackpad, and the other, that only types with it.
+    fn laptop_hands(&self, t: f64) -> [Option<pad_hand::LaptopHand>; 2] {
+        let hand = |t: f64| self.laptop_hand(t);
+        let Some((h, base)) = self.hand.as_ref().zip(self.dims.base) else { return [None; 2] };
+        let Some(p) = h.pointer.as_ref().filter(|p| p.keys.is_some() && !self.typing.is_empty()) else { return [hand(t), None] };
+        let from = self.cfg.style.motion_delay.max(0.0) as f64;
+        let spans = type_hand::spans(&self.typing, self.touch_offset, from, |t| self.lid_open(&base, t) * base.rest_deg());
+        let (touches, turns) = self.screen_turns(t);
+        let there = |i: usize, c: &type_hand::Crossing| {
+            let tr = &touches[i][c.touch];
+            let at = tr.position(if c.to_keys { tr.end() } else { tr.begin() });
+            self.at_screen(hand::PointerPose { at, lift: 1.0, away: 0.0, press: 0.0 }, p.left == (i == 0)).unwrap_or(Mat4::IDENTITY)
+        };
+        type_hand::Keyboard { dims: &self.dims, base: &base, unit: h.units[0] }.hands(&self.typing, &spans, self.touch_offset, t, p.left, hand, &turns, there)
+    }
+
+    /// A laptop's keys that its hands have down at `t` (`Globals::keys`).
+    fn keys_down(&self, t: f64) -> ([[f32; 4]; 4], [f32; 4]) {
+        let (mut keys, mut deep) = ([[0.0; 4]; 4], [0.0; 4]);
+        if self.typing.is_empty() || !self.laptop_hands(t).iter().flatten().any(|h| h.typing > 0.0) { return (keys, deep) }
+        let Some(h) = &self.hand else { return (keys, deep) };
+        let down = self.typing.down(t + self.touch_offset).into_iter().filter_map(|(key, k)| Some((laptop::key_place(&self.dims, key)?, laptop::key_depth(&self.dims, key), k)));
+        for (i, ((at, half), depth, k)) in down.take(4).enumerate() {
+            keys[i] = [at.x, at.y, half, type_hand::TRAVEL * h.units[0] * k];
+            deep[i] = depth;
+        }
+        (keys, deep)
+    }
+
+    /// The touches near `t` on a laptop's screen by the hand that plays them (the first and the
+    /// other), and how each shares its time between those and the keys.
+    fn screen_turns(&self, t: f64) -> ([Vec<TouchTrack>; 2], [type_hand::Turns; 2]) {
+        let Some((h, base)) = self.hand.as_ref().zip(self.dims.base) else { return Default::default() };
+        let Some(p) = h.pointer.as_ref().filter(|p| p.touch.is_some()) else { return Default::default() };
+        let angle = |t: f64| self.lid_open(&base, t) * base.rest_deg();
+        let enters = self.cfg.style.motion_delay.max(0.0) as f64;
+        let typing = if p.keys.is_some() { type_hand::spans(&self.typing, self.touch_offset, enters, angle) } else { Vec::new() };
+        // Not while one is on the lid, nor with the lid hardly open.
+        let free = |from: f64, to: f64| (0..=8).map(|i| from + (to - from) * i as f64 / 8.0).all(|t| angle(t) >= pad_hand::CLEAR && self.laptop_hand(t).is_none());
+        let mut touches = hand::by_side(&self.touches, p.left);
+        let turns = std::array::from_fn(|i| {
+            touches[i].retain(|tr| {
+                let (from, to) = (tr.begin() - self.touch_offset, tr.end() - self.touch_offset);
+                // (a look at those that could matter now is enough)
+                let near = (from - t).abs().min((to - t).abs()) < 8.0 || (from < t && t < to);
+                near && free(from - hand::POINT_IN, to + hand::POINT_OUT)
+            });
+            let times: Vec<[f64; 2]> = touches[i].iter().map(|tr| [tr.begin() - self.touch_offset, tr.end() - self.touch_offset]).collect();
+            type_hand::Turns::new(&self.typing, p.left != (i == 0), &typing, self.touch_offset, &times)
+        });
+        (touches, turns)
+    }
+
+    /// A hand's own space to the device's, touching a laptop's screen.
+    fn at_screen(&self, pose: hand::PointerPose, left: bool) -> Option<Mat4> {
+        let (h, base) = self.hand.as_ref().zip(self.dims.base)?;
+        let (own, _) = h.pointer.as_ref()?.touch.as_ref()?;
+        Some(hand::laptop_placement(own, pose, self.dims.screen_half(), self.dims.screen_z, h.units[0], left, &base))
+    }
+
+    /// The hands that touch a laptop's screen at `t`, each from its own side: their pose, and
+    /// their own space to the device's.
+    fn screen_hands(&self, t: f64) -> [Option<(hand::PointerPose, Mat4)>; 2] {
+        let Some(p) = self.hand.as_ref().and_then(|h| h.pointer.as_ref()).filter(|p| p.touch.is_some()) else { return [None; 2] };
+        let (touches, turns) = self.screen_turns(t);
+        let laptop = self.laptop_hands(t);
+        std::array::from_fn(|i| {
+            if laptop[i].is_some() { return None }
+            let of = match turns[i].at(t) {
+                type_hand::Turn::Screen(first, last) => first..last + 1,
+                _ => 0..touches[i].len(),
+            };
+            let mine: Vec<TouchTrack> = of.filter(|n| turns[i].plays[*n]).map(|n| touches[i][n].clone()).collect();
+            let pose = hand::pointer_playing(None, &mine, t + self.touch_offset, self.cfg.screen_aspect)?;
+            Some((pose, self.at_screen(pose, p.left == (i == 0))?))
+        })
+    }
+
+    /// What the first of them does when it isn't typing.
     fn laptop_hand(&self, t: f64) -> Option<pad_hand::LaptopHand> {
         let (h, base) = (self.hand.as_ref()?, self.dims.base?);
         let p = h.pointer.as_ref()?;
@@ -1751,9 +1866,16 @@ impl Engine {
         let Some(h) = &self.hand else { return Vec::new() };
         let (thumb, pointing) = self.hand_poses(t);
         let mut limbs = Vec::new();
-        if let Some((p, o, base)) = h.pointer.as_ref().and_then(|p| Some((p, self.laptop_hand(t)?, self.dims.base?))) {
-            let place = o.arm.place(&base, h.units[0], p.left);
-            limbs.extend(h.model.pointing_limbs(&o.pose(&p.pose, p.pad.as_ref())).iter().map(|l| l.transformed(&place, h.units[0])));
+        if let Some((p, base)) = h.pointer.as_ref().zip(self.dims.base) {
+            for (o, (left, part)) in self.laptop_hands(t).into_iter().zip([(p.left, 0.0), (!p.left, 40.0)]) {
+                let Some(o) = o else { continue };
+                let place = o.place(&base, h.units[0], left);
+                limbs.extend(h.model.pointing_limbs(&o.pose(p.first(&o), p.pad.as_ref(), p.keys.as_ref())).iter().map(|l| hand::Limb { part: l.part + part, ..l.transformed(&place, h.units[0]) }));
+            }
+            for (hand, part) in self.screen_hands(t).into_iter().zip([0.0, 40.0]) {
+                let Some(((_, place), (_, own))) = hand.zip(p.touch.as_ref()) else { continue };
+                limbs.extend(own.iter().map(|l| hand::Limb { part: l.part + part, ..l.transformed(&place, h.units[0]) }));
+            }
         } else if let Some((p, m)) = h.pointer.as_ref().and_then(|p| Some((p, self.pointer_placement(h, p, pointing?, t)))) {
             // The pointing hand's fingers are not the holding hand's: their parts are numbered apart.
             limbs.extend(p.limbs.iter().map(|l| hand::Limb { part: l.part + 10.0, ..l.transformed(&m, h.units[0]) }));
@@ -1873,19 +1995,28 @@ impl Engine {
         }
         if let Some(p) = &h.pointer {
             let (_, screen_z) = self.pointed_screen(t);
-            let laptop = self.laptop_hand(t);
             let round = |v: f32| (v * 20000.0).round() as i32;
-            let key = laptop.map(|o| o.key()).or(pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press].map(round).to_vec()));
-            let mut guard = p.mesh.lock().unwrap_or_else(|e| e.into_inner());
-            if guard.0 != key || (key.is_some() && guard.1.is_none()) {
-                let mesh = laptop.zip(self.dims.base).map(|(o, base)| {
-                    o.vertices(&h.model, &o.pose(&p.pose, p.pad.as_ref()), &base, h.units[0], p.left)
-                }).or_else(|| pointing.map(|pose| {
-                    let glass = screen_z + 0.0002 * h.units[0];
-                    hand::pointing_vertices(&p.own, h.model.tip(2), &self.pointer_placement(h, p, pose, t), glass, 0.001 * h.units[0])
-                }));
-                let mesh = mesh.map(|mesh| upload_vertices(&self.device, &mesh, &h.triangles[p.left as usize], "pointing hand"));
-                *guard = (key, mesh);
+            let screens = self.screen_hands(t);
+            let point = |pose: hand::PointerPose, screen: Option<(hand::PointerPose, Mat4)>| {
+                let glass = screen_z + 0.0002 * h.units[0];
+                let (own, place) = match (screen, &p.touch) {
+                    (Some((_, place)), Some((own, _))) => (own, place),
+                    _ => (&p.own, self.pointer_placement(h, p, pose, t)),
+                };
+                hand::pointing_vertices(own, h.model.tip(2), &place, glass, 0.001 * h.units[0])
+            };
+            let laptop = self.laptop_hands(t);
+            for (mesh, o, screen, left) in [(&p.mesh, laptop[0], screens[0], p.left), (&p.other, laptop[1], screens[1], !p.left)] {
+                let pointing = pointing.filter(|_| left == p.left).or(screen.map(|s| s.0));
+                let key = o.map(|o| o.key()).or(pointing.map(|pose| [pose.at[0], pose.at[1], pose.lift, pose.away, pose.press].map(round).to_vec()).map(|mut key| { key.extend(screen.iter().flat_map(|s| s.1.to_cols_array()).map(round)); key }));
+                let mut guard = mesh.lock().unwrap_or_else(|e| e.into_inner());
+                if guard.0 != key || (key.is_some() && guard.1.is_none()) {
+                    let mesh = o.zip(self.dims.base).map(|(o, base)| {
+                        o.vertices(&h.model, &o.pose(p.first(&o), p.pad.as_ref(), p.keys.as_ref()), &base, h.units[0], left)
+                    }).or_else(|| pointing.map(|pose| point(pose, screen)));
+                    let mesh = mesh.map(|mesh| upload_vertices(&self.device, &mesh, &h.triangles[left as usize], "pointing hand"));
+                    *guard = (key, mesh);
+                }
             }
         }
     }
@@ -1915,7 +2046,12 @@ impl Engine {
             });
             let pointer = s.pointer.map(|(pointer, left)| {
                 let (own, limbs) = s.model.pointing(&pointer);
-                GpuPointer { left, own: own.vertices, limbs, pose: pointer, pad: s.trackpad.clone(), mesh: std::sync::Mutex::new((None, None)) }
+                let touch = s.touch.as_ref().map(|touch| {
+                    let (mut own, limbs) = s.model.pointing(touch);
+                    lid_hand::lengthen(&mut own.vertices);
+                    (own.vertices, limbs)
+                });
+                GpuPointer { left, own: own.vertices, limbs, pose: pointer, pad: s.trackpad.clone(), keys: s.keyboard.clone(), touch, touch_pose: s.touch.as_ref().map(|touch| s.model.with_wrist(touch)), mesh: Default::default(), other: Default::default() }
             });
             // (a laptop's lid is 212 mm tall, its size's own scale over that)
             let laptop = self.dims.base.map(|_| 0.212 / self.dims.hardware_scale);
@@ -1954,6 +2090,11 @@ impl Engine {
         self.pointer = path.filter(|p| !p.points.is_empty());
         self.pointer_height = height.max(0.0);
         self.plan_pad();
+    }
+
+    /// Sets what the hands type on a laptop (input-video seconds, with the touches' offset).
+    pub fn set_typing(&mut self, keys: &[type_hand::TypedKey]) {
+        self.typing = type_hand::Plan::new(keys);
     }
 
     /// Sets what a Mac recording scrolled, for a hand on a laptop's trackpad: at each time
@@ -2864,6 +3005,7 @@ impl Engine {
         } else {
             1.0
         };
+        let keys = self.keys_down(t);
         let (halves, half_box) = if self.is_duo() && self.hand.is_some() {
             let state = self.duo_screens(t).0;
             let half = duo::right_half_body(false).half;
@@ -2882,6 +3024,8 @@ impl Engine {
                 hand_shadow.1[i] = widths;
             }
         }
+        // The soft shadow is the scene's own light's: with that turned down there is less of it.
+        let own_light = if lights::any(&st.lights) { st.room_light.clamp(0.0, 1.0) } else { 1.0 };
         let g = Globals {
             view_proj: view_proj.to_cols_array_2d(),
             model: model.to_cols_array_2d(),
@@ -2898,7 +3042,7 @@ impl Engine {
             },
             phone: [self.dims.half_w, self.dims.half_h, self.dims.corner_r, shadow_z],
             shadow: [
-                self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow * self.shadow_seen(cam, target, shadow_floor_y),
+                self.cfg.style.shadow_opacity.clamp(0.0, 1.0) * tp.shadow * depth_shadow * self.shadow_seen(cam, target, shadow_floor_y) * own_light,
                 ((self.cfg.input_quarter_turns + rot_turns) % 4) as f32,
                 t as f32,
                 aspect,
@@ -3083,6 +3227,8 @@ impl Engine {
             half_a: halves[0],
             half_b: halves[1],
             half_box,
+            keys: keys.0,
+            keys_deep: keys.1,
         };
         let mut g = g;
         for (i, l) in self.hand_limbs(t).iter().enumerate() {
@@ -3331,6 +3477,7 @@ impl Engine {
             let (primary, group, vp, cam, target) = self.scene_state_at(ti);
             self.queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&primary));
             self.sync_hand(ti);
+            self.write_lights(&primary, cam, target, ti);
             if self.is_duo() {
                 let (st, screens, shade) = self.duo_screens(ti);
                 self.sync_duo_meshes(&st);
@@ -3393,6 +3540,59 @@ impl Engine {
         let mut enc = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("post") });
         self.encode_post(&mut enc, t, &mb.accum, &mb.front_accum, output);
         self.queue.submit([enc.finish()])
+    }
+
+    /// The lights' pipelines, when the scene has any (`lights`).
+    fn lit(&self) -> Option<&lights::Lights> {
+        lights::wanted(&self.cfg.style.lights, self.cfg.style.real_shadows).then(|| {
+            self.lights.get_or_init(|| {
+                lights::Lights::new(&self.device, lights::Layouts {
+                    shader: &self.shader,
+                    globals: &self.globals_layout,
+                    video: &self.video_layout,
+                    hand: &self.hand_layout,
+                    shadow_map: &self.shadow_map_layout,
+                    msaa: self.cfg.msaa,
+                })
+            })
+        })
+    }
+
+    fn write_lights(&self, g: &Globals, cam: Vec3, target: Vec3, t: f64) {
+        let Some(lit) = self.lit() else { return };
+        let st = &self.cfg.style;
+        let model = Mat4::from_cols_array_2d(&g.model);
+        // The desk is there to catch the light itself; so is nothing, before a studio's picture.
+        let floor = if self.stage_active() {
+            None
+        } else if let Some(b) = self.dims.base {
+            let p = b.front_bottom();
+            Some(model.transform_point3(Vec3::new(0.0, p.x - 0.002, p.y)).y)
+        } else {
+            (g.shadow_geo[0] > 0.5).then_some(g.shadow_geo[1])
+        };
+        let wall = if self.stage_active() || st.env_background {
+            None
+        } else if floor.is_some() {
+            // Behind the device whichever way it is turned.
+            Some(model.w_axis.z - SWEEP_WALL * model.y_axis.truncate().length())
+        } else {
+            Some(g.phone[3])
+        };
+        let opacity = transition::pose_at(&self.transitions, t);
+        lit.write(&self.queue, &st.lights, &lights::Surroundings {
+            aim: model.w_axis.truncate(),
+            spread: if self.dims.base.is_some() { LAPTOP_LAMPS } else { 1.0 },
+            key: st.real_shadows.then(|| {
+                (Vec3::new(g.light_dir[0], g.light_dir[1], g.light_dir[2]), st.shadow_opacity.clamp(0.0, 1.0) * opacity.shadow * opacity.opacity, st.shadow_softness)
+            }),
+            seen: self.shadow_seen(cam, target, floor.unwrap_or(0.0)),
+            room: st.room_light,
+            backdrop: [self.cfg.bg_top, self.cfg.bg_bottom],
+            floor,
+            wall,
+            time: t as f32,
+        });
     }
 
     /// Records the background and scene (not Front titles) for the current uniforms into the
@@ -3487,6 +3687,7 @@ impl Engine {
         let hold_mesh = self.hand.as_ref().and_then(|h| h.hold.as_ref()).map(|h| h.mesh.lock().unwrap_or_else(|e| e.into_inner()));
         let second_mesh = self.hand.as_ref().and_then(|h| h.second.as_ref()).map(|h| h.mesh.lock().unwrap_or_else(|e| e.into_inner()));
         let pointer_mesh = self.hand.as_ref().and_then(|h| h.pointer.as_ref()).map(|p| p.mesh.lock().unwrap_or_else(|e| e.into_inner()));
+        let other_mesh = self.hand.as_ref().and_then(|h| h.pointer.as_ref()).map(|p| p.other.lock().unwrap_or_else(|e| e.into_inner()));
         // Bind groups for active extra devices that have a live frame texture.
         let extra_video_bgs: Vec<Option<wgpu::BindGroup>> = self
             .extra_devices
@@ -3562,6 +3763,51 @@ impl Engine {
                 }
             }
         }
+        let lit = self.lit();
+        if let Some(lit) = lit {
+            lit.cast(enc, |pass| {
+                let draw = |pass: &mut wgpu::RenderPass, globals: &wgpu::BindGroup, mesh: &GpuMesh| {
+                    pass.set_bind_group(0, globals, &[]);
+                    pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+                    pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+                    pass.draw_indexed(0..mesh.count, 0, 0..1);
+                };
+                if self.stage_active() {
+                    pass.set_pipeline(&lit.cast_stage);
+                    draw(pass, &self.globals_bg, &self.stage_mesh);
+                }
+                pass.set_pipeline(&lit.cast_device);
+                if draw_primary {
+                    match duo_meshes {
+                        Some(d) => {
+                            draw(pass, &self.globals_bg, &d.body);
+                            draw(pass, &self.globals_bg, &d.inner_screen);
+                            draw(pass, &self.outer_globals_bg, &d.outer_screen);
+                        }
+                        None => {
+                            draw(pass, &self.globals_bg, &self.body);
+                            draw(pass, &self.globals_bg, &self.screen);
+                        }
+                    }
+                }
+                for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
+                    if vbg.is_some() {
+                        draw(pass, &dev.globals_bg, &dev.body);
+                        draw(pass, &dev.globals_bg, &dev.screen);
+                    }
+                }
+                if draw_primary && primary_opacity >= 0.999 && self.hand.is_some() {
+                    pass.set_pipeline(&lit.cast_hand);
+                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref()), other_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
+                        draw(pass, &self.globals_bg, mesh);
+                    }
+                }
+            });
+        }
+        let (phone_pipe, screen_pipe, hand_pipe, stage_pipe) = match lit {
+            Some(l) => (&l.phone, &l.screen, &l.hand, &l.stage),
+            None => (&self.phone_pipe, &self.screen_pipe, &self.hand_pipe, &self.stage_pipe),
+        };
         // How the devices (and any 3D desk stage) shade themselves, before they're drawn.
         {
             let stage_on = self.stage_active();
@@ -3672,12 +3918,13 @@ impl Engine {
             });
             pass.set_bind_group(0, &self.globals_bg, &[]);
             pass.set_bind_group(1, &video_bg, &[]);
+            if let Some(l) = lit { pass.set_bind_group(3, &l.group, &[]); }
 
             pass.set_pipeline(&self.bg_pipe);
             pass.draw(0..3, 0..1);
 
             if self.stage_active() {
-                pass.set_pipeline(&self.stage_pipe);
+                pass.set_pipeline(stage_pipe);
                 pass.set_bind_group(0, &self.globals_bg, &[]);
                 pass.set_bind_group(1, &video_bg, &[]);
                 pass.set_bind_group(2, &self.shadow_map_bg, &[]);
@@ -3711,12 +3958,20 @@ impl Engine {
             };
             // Shadows for all active devices (on a 3D desk stage, the real 2048x2048 PCF shadow
             // map + SSAO replace the flat 2D footprint shadow).
+            // (With real shadows only a picture still has one: it has no body to cast any.)
+            let real = self.cfg.style.real_shadows;
+            if let Some(l) = lit.filter(|_| !self.stage_active()) {
+                pass.set_bind_group(0, &self.globals_bg, &[]);
+                pass.set_bind_group(1, &video_bg, &[]);
+                pass.set_pipeline(if self.cfg.background == Background::Transparent { &l.catcher_clear } else { &l.catcher });
+                pass.draw(0..3, 0..1);
+            }
             if !self.stage_active() {
-                if draw_primary {
+                if draw_primary && (!real || self.picture.is_some()) {
                     shadow(&mut pass, &self.globals_bg, self.picture.as_ref().filter(|_| duo_meshes.is_none()));
                 }
                 for (dev, vbg) in self.extra_devices.iter().zip(&extra_video_bgs) {
-                    if vbg.is_some() {
+                    if vbg.is_some() && (!real || dev.picture.is_some()) {
                         shadow(&mut pass, &dev.globals_bg, dev.picture.as_ref());
                     }
                 }
@@ -3791,11 +4046,11 @@ impl Engine {
                     Some(d) => (&d.body, &d.inner_screen),
                     None => (&self.body, &self.screen),
                 };
-                pass.set_pipeline(&self.phone_pipe);
+                pass.set_pipeline(phone_pipe);
                 pass.set_vertex_buffer(0, pb.vertices.slice(..));
                 pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                 pass.draw_indexed(0..pb.count, 0, 0..1);
-                pass.set_pipeline(&self.screen_pipe);
+                pass.set_pipeline(screen_pipe);
                 if let Some((inner, _)) = &duo_screen_bgs {
                     pass.set_bind_group(1, inner, &[]);
                 }
@@ -3817,8 +4072,8 @@ impl Engine {
                 if let Some(h) = &self.hand {
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &h.skin, &[]);
-                    pass.set_pipeline(&self.hand_pipe);
-                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
+                    pass.set_pipeline(hand_pipe);
+                    for mesh in [hold_mesh.as_ref().and_then(|m| m.1.as_ref()), second_mesh.as_ref().and_then(|m| m.1.as_ref()), pointer_mesh.as_ref().and_then(|m| m.1.as_ref()), other_mesh.as_ref().and_then(|m| m.1.as_ref())].into_iter().flatten() {
                         pass.set_vertex_buffer(0, mesh.vertices.slice(..));
                         pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..mesh.count, 0, 0..1);
@@ -3829,11 +4084,11 @@ impl Engine {
                 if let Some(evbg) = vbg.as_ref().filter(|_| op >= 0.999) {
                     pass.set_bind_group(0, &dev.globals_bg, &[]);
                     pass.set_bind_group(1, evbg, &[]);
-                    pass.set_pipeline(&self.phone_pipe);
+                    pass.set_pipeline(phone_pipe);
                     pass.set_vertex_buffer(0, dev.body.vertices.slice(..));
                     pass.set_index_buffer(dev.body.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..dev.body.count, 0, 0..1);
-                    pass.set_pipeline(&self.screen_pipe);
+                    pass.set_pipeline(screen_pipe);
                     pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                     pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..dev.screen.count, 0, 0..1);
@@ -3910,17 +4165,18 @@ impl Engine {
                         occlusion_query_set: None,
                         multiview_mask: None,
                     });
+                    if let Some(l) = lit { pass.set_bind_group(3, &l.group, &[]); }
                     pass.set_bind_group(0, &self.globals_bg, &[]);
                     pass.set_bind_group(1, &video_bg, &[]);
                     let (pb, ps) = match duo_meshes {
                         Some(d) => (&d.body, &d.inner_screen),
                         None => (&self.body, &self.screen),
                     };
-                    pass.set_pipeline(&self.phone_pipe);
+                    pass.set_pipeline(phone_pipe);
                     pass.set_vertex_buffer(0, pb.vertices.slice(..));
                     pass.set_index_buffer(pb.indices.slice(..), wgpu::IndexFormat::Uint32);
                     pass.draw_indexed(0..pb.count, 0, 0..1);
-                    pass.set_pipeline(&self.screen_pipe);
+                    pass.set_pipeline(screen_pipe);
                     if let Some((inner, _)) = &duo_screen_bgs {
                         pass.set_bind_group(1, inner, &[]);
                     }
@@ -3965,13 +4221,14 @@ impl Engine {
                             occlusion_query_set: None,
                             multiview_mask: None,
                         });
+                        if let Some(l) = lit { pass.set_bind_group(3, &l.group, &[]); }
                         pass.set_bind_group(0, &dev.globals_bg, &[]);
                         pass.set_bind_group(1, evbg, &[]);
-                        pass.set_pipeline(&self.phone_pipe);
+                        pass.set_pipeline(phone_pipe);
                         pass.set_vertex_buffer(0, dev.body.vertices.slice(..));
                         pass.set_index_buffer(dev.body.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..dev.body.count, 0, 0..1);
-                        pass.set_pipeline(&self.screen_pipe);
+                        pass.set_pipeline(screen_pipe);
                         pass.set_vertex_buffer(0, dev.screen.vertices.slice(..));
                         pass.set_index_buffer(dev.screen.indices.slice(..), wgpu::IndexFormat::Uint32);
                         pass.draw_indexed(0..dev.screen.count, 0, 0..1);

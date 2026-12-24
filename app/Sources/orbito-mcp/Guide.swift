@@ -460,6 +460,17 @@ let guideSections: [(title: String, body: String)] = [
       Any desk stage also accepts `stage_mood` (`auto`, `daylight`, `golden-hour`, `night`) and
       individual prop toggles (`stage_peripherals`, `stage_lamp`, `stage_plant`, `stage_wall_art`).
 
+    - **Lit by hand** (lights with real shadows; more light and pattern in `set_style lights`):
+      Blinds, Palm Shade, Morning (with a headline), Poolside, Golden Hour, Neon, Clay (a white clay
+      device), Night Reel (9:16, with a headline). The pattern falls on the wall behind a phone; round
+      a laptop, on the desk only.
+    - **In Hand:** a hand holds the phone and plays its taps, or works a laptop's trackpad.
+    - **With shots of their own** (they replace the camera's moves): Keynote (one slow push out of the
+      dark), Orbit (an arc round the device), Close-Up (a long lens over the screen, then the
+      whole device), Quick Cuts (a cut about every second, for music).
+    - **The user's own:** set_style's result lists `user_templates`; use one by its name.
+      `save_template` keeps this project's whole scene as one, when they ask for it.
+
     A template's headline starts as stand-in words ("Your headline"): replace them
     (edit_title op set), or delete the title. Bezelcut asks the user before exporting stand-ins.
     The side-by-side templates (Headline, Feature, Spotlight) suit a phone; a wide recording (a
@@ -493,6 +504,12 @@ let guideSections: [(title: String, body: String)] = [
       `grain_whole_frame` puts it over the device and titles too, for a filmic finish.
     - `vignette` (0-1, `vignette_softness` 0-1): darkens the corners so the eye settles on the
       middle; 0.3-0.5 is gentle. Titles in front stay clear of it.
+    - `light_setup` lights the scene as a place would: blinds, window, palm, branches and water
+      throw their shapes on the backdrop, the device and the hand; neon, sunset, spotlight and
+      three-point are lamps. It dims the studio's own light (`room_light`) so the light tells.
+      Use one when the backdrop is plain; a busy picture or a desk of its own needs none.
+      `lights` places up to five by hand. `real_shadows` true has the device and hand cast
+      their own shadows, on each other too: right with a hand or several devices.
     - `hand` (light, medium, dark; none): a hand holds the phone and its thumb plays the taps;
       a second hand reaches in for the far ones (`hand_second` false: ripples only there).
       `hand_left` for the left hand. `hand_taps` (both, thumb, finger) says whose fingers
@@ -502,7 +519,10 @@ let guideSections: [(title: String, body: String)] = [
       the phone and let go again, in place of holding it throughout: a strong opening is the
       phone alone for a second or two, then the hand coming in. On a 3D laptop it opens the lid,
       then goes on to the trackpad: its finger follows the recording's pointer and presses at
-      the clicks, and two fingers push what's scrolled (`hand_trackpad` false: the lid only). The
+      the clicks, and two fingers push what's scrolled (`hand_trackpad` false: the lid only).
+      `hand_types` ([{text, start, speed}]) has both hands type on its keys, with the text as it
+      appears on the screen (a Mac window recorded with Let Hands Type Along on brings its own); `hand_touch_screen`
+      true has a finger touch the screen in place of the trackpad, each tap by the hand on its side. The
       directed camera then keeps the whole laptop in every shot, from over the deck (not with
       Front On, nor a storyboard: its shots stay as you framed them); with a camera of your own keep it 15-35 degrees down (from straight ahead the arm hides the
       screen) and don't zoom into the screen as it clicks. 3D phones, iPads and laptops only. Suits a hands-on demo; leave it off for

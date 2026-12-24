@@ -48,6 +48,7 @@ extension AppModel {
         file.screenChrome = screenChrome.isActive ? screenChrome : nil
         file.callouts = callouts.isEmpty ? nil : callouts
         file.hands = hands.isEmpty ? nil : hands
+        file.typing = typing.isEmpty ? nil : typing
         file.scene = scene
         file.notes = notes.saved
         file.bookmarks = FileAccess.bookmarks(for: file.files)

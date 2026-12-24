@@ -30,6 +30,9 @@ struct Look: Identifiable {
         s.shadowTinted = d.shadowTinted
         s.shadowTint = d.shadowTint
         s.stage = d.stage
+        s.lights = d.lights
+        s.roomLight = d.roomLight
+        s.realShadows = d.realShadows
         adjust(&s)
         return s
     }

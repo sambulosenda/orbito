@@ -58,8 +58,17 @@ struct Template: Identifiable {
     var wideColorOverride: DeviceColor? = nil
     /// Optional multi-shot cinematic camera sequence (built across the clip's duration).
     var choreography: DeskChoreography? = nil
+    /// A look of its own, in place of the built-in one named.
+    var own: Look? = nil
+    /// The camera's shots, for a video's length and a computer's screen or a phone's (nil: the
+    /// project's own moves stay).
+    var moves: ((_ length: Double, _ computer: Bool) -> [CameraShot])? = nil
+    /// Where the camera is for its card, when it isn't straight ahead.
+    var still: (yaw: Float, pitch: Float, distance: Float)? = nil
 
     var id: String { name }
+    /// It says where the camera goes, so the director doesn't.
+    var hasCamera: Bool { choreography != nil || moves != nil }
 
     /// Multi-shot editorial camera choreography styles for 3D desk templates: combines smooth
     /// dollies with razor-sharp zero-blend editorial cuts across separate timeline camera shots.
@@ -400,7 +409,7 @@ struct Template: Identifiable {
 
     // The templates with a headline open on the device already in the frame (tilt-pop): the
     // first frame is the thumbnail feeds autoplay from, and an empty one reads as nothing there.
-    static let all: [Template] = [
+    static let first: [Template] = [
         Template(name: "Showcase", summary: "The device centred, your recording's colours, and an ending held on the result. Nothing but the app.",
                  look: "Studio", motion: .tiltSlide, wide: .center, headline: false, exit: nil),
         Template(name: "Straight", summary: "The device centred and dead straight, facing you square on: it rises in and holds. Nothing but the app.",
@@ -453,7 +462,7 @@ struct Template: Identifiable {
                  wideDeviceOverride: .monitor, wideColorOverride: .silver, choreography: .ecosystemDesk),
     ]
 
-    var builtInLook: Look? { Look.all.first { $0.name == look } }
+    var builtInLook: Look? { own ?? Look.all.first { $0.name == look } }
 
     /// Where the device rests at an output shape.
     func placement(for aspect: OutputAspect) -> Placement {
@@ -471,6 +480,9 @@ struct Template: Identifiable {
     /// toward the words. Half the frame, so a two-line headline has the other half.
     static let besideWide: (x: Float, scale: Float, yaw: Float) = (0.15, 0.64, 12)
 
+    /// How large a wide device is in a tall frame: most of the way across.
+    static let wideInTall: Float = 0.88
+
     /// The device style the template leaves, from the project's. `wideDevice`: the device is
     /// wider than tall (a laptop, or a window recording floating alone).
     func style(from base: Style, aspect: OutputAspect, wideDevice: Bool = false) -> Style {
@@ -483,6 +495,8 @@ struct Template: Identifiable {
         if placement.scale == nil {
             s.deviceScale = aspect.isWide() ? wideScale ?? resting : headline ? (subtitle ? 0.6 : 0.64) : resting
         }
+        // Across a tall frame a wide device has room to spare over and under it, and none beside.
+        if wideDevice, !aspect.isWide(), placement.scale == nil { s.deviceScale = Self.wideInTall }
         // Moved the phone's way, a wide device would fill the words' half and run off the frame.
         if wideDevice, aspect.isWide(), headline, placement == .left || placement == .right {
             let side: Float = placement == .right ? 1 : -1
@@ -502,7 +516,7 @@ struct Template: Identifiable {
         s.bloom = bloom
         s.screenLight = screenLight
         if let reflection { s.reflection = reflection }
-        if stage != .none {
+        if hasCamera {
             // Template cuts define framing and focus, including across taps.
             s.cameraYawDeg = 0
             s.cameraPitchDeg = 0
@@ -512,6 +526,8 @@ struct Template: Identifiable {
             s.cameraLens = 1
             s.focusOffset = 0
             s.autoZoom = 0
+        }
+        if stage != .none {
             // Adaptive device selection: wide/Mac recordings default to the 3D Studio Display
             // unless the user loaded a custom .glb model; phones/tablets/watches stay as they are.
             if wideDevice, let dev = wideDeviceOverride, s.deviceModel.isEmpty {
@@ -652,7 +668,8 @@ struct Template: Identifiable {
 
     /// The camera and device moves the template leaves: with a headline, only the device's;
     /// with a desk choreography, replaces camera moves with its multi-shot sequence (keeping device moves).
-    func shots(from existing: [CameraShot], length: Double = 8, hasCompanion: Bool = false) -> [CameraShot] {
+    func shots(from existing: [CameraShot], length: Double = 8, hasCompanion: Bool = false, computer: Bool = false) -> [CameraShot] {
+        if let moves { return existing.filter(\.isDevice) + moves(max(0.1, length), computer) }
         if let choreography {
             let sequence = choreography == .ecosystemDesk && !hasCompanion ? .warmWalnut : choreography
             return existing.filter(\.isDevice) + sequence.shots(length: length)
@@ -703,6 +720,9 @@ extension AppModel {
     func apply(_ template: Template, cardName: String? = nil) {
         checkpoint()
         endTemplatePreview()
+        let before = styleBeforeTemplate
+        style = before
+        defer { lastTemplate = (before, style) }
         // Before there's a recording, what carries over to it: the format, look and motion.
         if input == nil {
             if let shape = template.aspect { aspect = shape }
@@ -712,7 +732,7 @@ extension AppModel {
             return
         }
         // The director's shots, framed for the layout before: framed again for this one.
-        let directed = template.choreography == nil && hasDirectorMove
+        let directed = !template.hasCamera && hasDirectorMove
         if let shape = template.aspect { aspect = shape }
         if let look = template.builtInLook { apply(look) }
         motion = template.motion
@@ -720,8 +740,9 @@ extension AppModel {
         if template.choreography == .ecosystemDesk, hasMultipleDevices {
             applyLayoutWithoutCheckpoint(.ecosystemDesk)
         }
-        shots = template.shots(from: shots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion)
-        if template.choreography != nil { selectedShot = nil }
+        shots = template.shots(from: shots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion,
+                               computer: deviceIsWide)
+        if template.hasCamera { selectedShot = nil }
 
         if template.headline {
             let new = titles.isEmpty
@@ -747,6 +768,10 @@ extension AppModel {
         // keep their zooms and pans but lose their turns, and moves that only turn go.
         if template.motion == .frontOn {
             shots = shots.compactMap { $0.kind == .orbit || $0.kind == .sweep ? nil : $0.straightened }
+        }
+        // A laptop's new hand is seen from over the deck.
+        if before.hand == 0, handIsOnDeck, !shots.contains(where: { !$0.isDevice }), Hands.cameraIsUntouched(style) {
+            Hands.lookAtTrackpad(&style)
         }
     }
 }

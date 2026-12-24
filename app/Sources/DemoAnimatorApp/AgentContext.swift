@@ -60,6 +60,7 @@ extension AgentBridge {
                 d = ["kind": "audio", "id": id.uuidString, "start": secs(c.start), "end": secs(c.start + model.length(of: c))]
             case .censor(let id): d = ["kind": "blur", "id": id.uuidString]
             case .hand(let id): d = ["kind": "hand", "id": id.uuidString]
+            case .typing(let id): d = ["kind": "typing", "id": id.uuidString]
             case .deviceTrack(let id): d = ["kind": "device", "id": id.uuidString]
             case .tap(let at): d = ["kind": "tap", "time": secs(at - t0)]
             case .music: d = ["kind": "music"]
