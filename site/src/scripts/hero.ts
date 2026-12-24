@@ -458,9 +458,13 @@ if (stage && box && canvas && gl) {
   let pt = 0;
   const grab = () => {
     endTour();
-    ask += 1;
+    // Calls off a change of device, but never the first load: with nothing on show yet there
+    // would be nothing to turn, and nothing would come.
+    if (pic) {
+      ask += 1;
+      mark(device);
+    }
     stopMove();
-    mark(device);
     speed = 0;
     getAll(device);
   };

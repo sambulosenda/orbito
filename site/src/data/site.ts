@@ -29,8 +29,6 @@ export const NAV_LINKS = [
 
 export const HOME_MOBILE_LINKS = [
   { href: '#features', label: 'Features' },
-  { href: '#templates', label: 'Templates' },
-  { href: '#shapes', label: 'Export shapes' },
   { href: '#devices', label: 'Devices' },
   { href: '#price', label: 'Pricing' },
   { href: '/whats-new', label: "What's new" },
