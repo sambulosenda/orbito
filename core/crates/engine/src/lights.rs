@@ -137,6 +137,8 @@ pub(crate) struct Surroundings {
     /// With a floor too, the floor curves up into it.
     pub wall: Option<f32>,
     pub seen: f32,
+    /// How much of the device is there (0..1, as it fades in or out), and so of its shadow.
+    pub there: f32,
     /// The scene's own light left on (`Style::room_light`).
     pub room: f32,
     /// The backdrop's own colours (sRGB).
@@ -186,7 +188,7 @@ fn gpu_light(l: &SceneLight, s: &Surroundings) -> GpuLight {
         dir: dir.extend(distance).into(),
         right: right.extend(0.0).into(),
         up: up.extend(0.0).into(),
-        color: [c[0], c[1], c[2], finite(l.shadow, 0.0, 1.0, d.shadow)],
+        color: [c[0], c[1], c[2], finite(l.shadow, 0.0, 1.0, d.shadow) * s.there.clamp(0.0, 1.0)],
         beam: [half.tan(), inner.cos(), outer.cos(), 0.0],
         pattern: [
             l.pattern as u32 as f32,
@@ -498,7 +500,7 @@ mod tests {
     use super::*;
 
     fn around() -> Surroundings {
-        Surroundings { aim: Vec3::ZERO, spread: 1.0, key: None, floor: None, wall: Some(-0.8), seen: 1.0, room: 0.5, backdrop: [[0.5; 3]; 2], time: 0.0 }
+        Surroundings { aim: Vec3::ZERO, spread: 1.0, key: None, floor: None, wall: Some(-0.8), seen: 1.0, there: 1.0, room: 0.5, backdrop: [[0.5; 3]; 2], time: 0.0 }
     }
 
     #[test]
@@ -521,6 +523,13 @@ mod tests {
         assert!((l.toward() - Vec3::X).length() < 1e-5);
         let l = SceneLight { yaw_deg: 0.0, pitch_deg: 0.0, ..Default::default() };
         assert!((l.toward() - Vec3::Z).length() < 1e-5);
+    }
+
+    #[test]
+    fn a_lamps_shadow_fades_with_the_device() {
+        let l = SceneLight { on: true, shadow: 0.8, ..Default::default() };
+        let dark = |there| gpu_light(&l, &Surroundings { there, ..around() }).color[3];
+        assert!((dark(1.0) - 0.8).abs() < 1e-6 && (dark(0.25) - 0.2).abs() < 1e-6 && dark(0.0) == 0.0);
     }
 
     #[test]

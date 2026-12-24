@@ -961,6 +961,57 @@ mod focus_tests {
     }
 
     #[test]
+    fn a_rooms_far_off_copies_keep_its_light() {
+        let checks: Vec<u8> = (0..16).flat_map(|i| if (i + i / 4) % 2 == 0 { [255, 255, 255, 0] } else { [0, 0, 0, 200] }).collect();
+        let last = |light| mip_chain(4, 4, &checks, light).pop().unwrap().2;
+        // Half as much light is 186 of 255, not 128; how much is in shadow is a plain average.
+        assert!(last(true)[0].abs_diff(186) <= 1 && last(true)[3] == 100, "{:?}", last(true));
+        assert_eq!(last(false), [128, 128, 128, 100]);
+        for c in [0u8, 1, 7, 40, 128, 200, 255] {
+            assert!(mip_chain(4, 4, &[c; 64], true).pop().unwrap().2[0].abs_diff(c) <= 1 || c < 8, "{c}");
+        }
+    }
+
+    #[test]
+    fn a_baked_room_is_seen_through_its_walls_from_outside() {
+        // One wall, six metres wide, `z` metres from the laptop, facing it or the camera.
+        let shot = |layer: f32, z: f32, facing: f32, real: bool| {
+            let point = |x: f32, y: f32| mesh::Vertex { pos: [x, y, z], normal: [0.0, 0.0, facing], material: layer, ..bytemuck::Zeroable::zeroed() };
+            let room = baked::BakedStage {
+                mesh: mesh::Mesh { vertices: vec![point(-3.0, -3.0), point(3.0, -3.0), point(3.0, 3.0), point(-3.0, 3.0)], indices: if facing > 0.0 { vec![0, 1, 2, 0, 2, 3] } else { vec![0, 2, 1, 0, 3, 2] } },
+                size: 4,
+                layers: vec![[250, 240, 230, 255].repeat(16); 5],
+                env: None,
+                desk: Some(baked::Desk { stand_from: 6, keys_from: 6, light: glam::Vec3::Y, light_size: 0.1 }),
+            };
+            let mut cfg = EngineConfig::new(320, 180, 1.6);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.background = Background::Solid;
+            (cfg.bg_top, cfg.bg_bottom) = ([0.0; 3], [0.0; 3]);
+            cfg.style.stage = stage::Stage::Walnut;
+            cfg.style.device_size = mesh::DeviceSize::Laptop;
+            cfg.style.device_scale = 0.4;
+            cfg.style.real_shadows = real;
+            let mut engine = Engine::new(cfg).ok()?;
+            engine.set_baked_stage(Some(room));
+            let black = engine.texture_from_rgba(8, 5, &[0, 0, 0, 255].repeat(8 * 5)).create_view(&Default::default());
+            let px = engine.render_to_rgba(1.0, &black);
+            Some([(90 * 320 + 160) * 4, (12 * 320 + 12) * 4].map(|i| [px[i], px[i + 1], px[i + 2]]))
+        };
+        // Between the two, seen from behind: a wall is not there, a leaf is.
+        let Some(wall) = shot(4.0, 0.5, -1.0, false) else { return };
+        let leaf = shot(3.0, 0.5, -1.0, false).unwrap();
+        assert!(leaf[0][0] > 150, "the sheet is between the camera and the laptop: {leaf:?}");
+        assert!(wall[0][0] < 90 && wall[1][0] < 90, "{wall:?}");
+        assert!(shot(4.0, 0.5, -1.0, true).unwrap()[1][0] < 90);
+        // Behind the laptop it shows, and real shadows alone change nothing of it.
+        let (plain, real) = (shot(2.0, -0.4, 1.0, false).unwrap(), shot(2.0, -0.4, 1.0, true).unwrap());
+        assert!(plain[1][0] > 200, "{plain:?}");
+        assert!(plain[1].iter().zip(real[1]).all(|(a, b)| a.abs_diff(b) <= 1), "{plain:?} {real:?}");
+    }
+
+    #[test]
     fn a_baked_desk_follows_the_devices_on_it() {
         // A room of one triangle, a metre wide, a stand of one and a keyboard of one.
         let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };

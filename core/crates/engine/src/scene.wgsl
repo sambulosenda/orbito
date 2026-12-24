@@ -1440,7 +1440,7 @@ fn limb_ray(p: vec3<f32>, l: vec3<f32>, i: i32) -> vec2<f32> {
 fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var lit = 1.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let h = limb_ray(p, l, i);
@@ -1457,7 +1457,7 @@ fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
 fn limb_shade(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var sum = 1e-6;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }
         let h = limb_ray(p, l, i);
@@ -1471,7 +1471,7 @@ fn limb_shade(p: vec3<f32>, l: vec3<f32>) -> f32 {
 fn limb_light_on_skin(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var lit = 1.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }
         let h = limb_ray(p, l, i);
@@ -1495,7 +1495,7 @@ fn limb_before(p: vec3<f32>, n: vec3<f32>, i: i32) -> f32 {
 fn limb_near(p: vec3<f32>, n: vec3<f32>, reach: f32) -> f32 {
     var near = 0.0;
     let count = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= count) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let a = g.limb_a[i].xyz;
@@ -1867,7 +1867,7 @@ fn limb_cover(p: vec3<f32>, n: vec3<f32>) -> f32 {
     var part = -1.0;
     var most = 0.0;
     let count = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= count) { break; }
         let a = g.limb_a[i].xyz;
         let ab = g.limb_b[i].xyz - a;
@@ -3038,7 +3038,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
         var seen = 0.0;
         let r_own = normalize((g.inv_model * vec4<f32>(r, 0.0)).xyz);
         let count = i32(g.limb_n.x + 0.5);
-        for (var i = 0; i < 40; i++) {
+        for (var i = 0; i < 48; i++) {
             if (i >= count) { break; }
             if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
             let h = limb_ray(p_own, r_own, i);
@@ -4121,6 +4121,17 @@ fn baked_key_light(world: vec3<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
 fn fs_baked(in: StageOut) -> @location(0) vec4<f32> { return baked_color(in); }
 
 fn baked_color(in: StageOut) -> vec4<f32> {
+    // The room's walls, floor and ceiling (layers 2 and 4) face into it: from outside, the camera
+    // looks through them. (Leaves, among the props, are single sheets with two sides.)
+    let layer = i32(in.material + 0.5);
+    if (layer == 2 || layer == 4) {
+        let to_cam = g.cam_pos.xyz - in.world;
+        if (dot(in.normal, to_cam) < 0.0) { discard; }
+        // From behind the back wall, the sides of its slats go with it.
+        let ahead = normalize(g.stage_model[2].xyz);
+        let sideways = abs(dot(normalize(in.normal), normalize(g.stage_model[0].xyz))) > 0.7;
+        if (sideways && dot(to_cam, ahead) < 0.0 && dot(in.world - g.model[3].xyz, ahead) < 0.0) { discard; }
+    }
     let spot = textureSample(baked_tex, baked_samp, in.uv, i32(in.material + 0.5));
     var c = spot.rgb;
     if (g.stage.w > 0.0) {

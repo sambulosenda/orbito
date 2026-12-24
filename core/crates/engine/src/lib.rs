@@ -1848,7 +1848,7 @@ impl Engine {
             None => {}
         }
         self.baked = baked.map(|b| {
-            let chains: Vec<_> = b.layers.iter().map(|l| mip_chain(b.size, b.size, l)).collect();
+            let chains: Vec<_> = b.layers.iter().map(|l| mip_chain(b.size, b.size, l, true)).collect();
             let levels = chains.first().map_or(1, |c| c.len());
             let texture = self.device.create_texture(&wgpu::TextureDescriptor {
                 label: Some("baked stage"),
@@ -2068,7 +2068,12 @@ impl Engine {
             touches[i].retain(|tr| {
                 let (from, to) = (tr.begin() - self.touch_offset, tr.end() - self.touch_offset);
                 // (a look at those that could matter now is enough)
-                let near = (from - t).abs().min((to - t).abs()) < 8.0 || (from < t && t < to);
+                let near = (from - t).abs().min((to - t).abs()) < 8.0 || (from < t && t < to)
+                    // (a hand with no more keys in a span of typing stays at the screen for all of it)
+                    || typing.iter().any(|s| {
+                        let (a, b) = (s[0] - type_hand::COME, s[1] + type_hand::COME);
+                        a <= t && t <= b && from - hand::POINT_IN < b && to + hand::POINT_OUT > a
+                    });
                 near && free(from - hand::POINT_IN, to + hand::POINT_OUT)
             });
             let times: Vec<[f64; 2]> = touches[i].iter().map(|tr| [tr.begin() - self.touch_offset, tr.end() - self.touch_offset]).collect();
@@ -3669,6 +3674,7 @@ impl Engine {
         g.hand_widths = [[0.0; 4]; 2];
         g.limb_n = [0.0; 4];
         g.hand_units = [0.0; 4];
+        (g.keys, g.keys_deep) = ([[0.0; 4]; 4], [0.0; 4]);
         g.model = model.to_cols_array_2d();
         g.inv_model = model.inverse().to_cols_array_2d();
         g.screen_uv = [cw, ch, cx + cw * 0.5 - 0.5, cy + ch * 0.5 - 0.5];
@@ -3920,14 +3926,21 @@ impl Engine {
         } else {
             Some(g.phone[3])
         };
-        let opacity = transition::pose_at(&self.transitions, t);
+        // (With the first device gone, the shadows are the others'.)
+        let there = if self.primary_visible(t) {
+            let pose = transition::pose_at(&self.transitions, t);
+            pose.shadow * pose.opacity
+        } else {
+            1.0
+        };
         lit.write(&self.queue, &st.lights, &lights::Surroundings {
             aim: model.w_axis.truncate(),
             spread: if self.dims.base.is_some() { LAPTOP_LAMPS } else { 1.0 },
             key: st.real_shadows.then(|| {
-                (Vec3::new(g.light_dir[0], g.light_dir[1], g.light_dir[2]), st.shadow_opacity.clamp(0.0, 1.0) * opacity.shadow * opacity.opacity, st.shadow_softness)
+                (Vec3::new(g.light_dir[0], g.light_dir[1], g.light_dir[2]), st.shadow_opacity.clamp(0.0, 1.0) * there, st.shadow_softness)
             }),
             seen: self.shadow_seen(cam, target, floor.unwrap_or(0.0)),
+            there,
             room: st.room_light,
             backdrop: [self.cfg.bg_top, self.cfg.bg_bottom],
             floor,
@@ -4845,7 +4858,7 @@ fn gpu_picture(
     m: &model::DeviceModel,
 ) -> Option<GpuPicture> {
     let pic = m.picture.as_ref()?;
-    let levels = mip_chain(pic.width, pic.height, &pic.rgba);
+    let levels = mip_chain(pic.width, pic.height, &pic.rgba, false);
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("device picture"),
         size: wgpu::Extent3d { width: pic.width, height: pic.height, depth_or_array_layers: 1 },
@@ -4926,7 +4939,11 @@ fn gpu_picture(
 
 /// A picture and its halvings down to 1×1, each a box filter of the one before (premultiplied,
 /// so clear pixels don't darken the edges).
-fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
+fn mip_chain(width: u32, height: u32, rgba: &[u8], light: bool) -> Vec<(u32, u32, Vec<u8>)> {
+    // `light`: the colours are averaged as light (as `baked::halved` does), so bright specks keep
+    // their brightness far off.
+    let linear: [u32; 256] = std::array::from_fn(|c| ((c as f32 / 255.0).powf(2.2) * 4095.0).round() as u32);
+    let code: Vec<u8> = if light { (0..=4095).map(|v| ((v as f32 / 4095.0).powf(1.0 / 2.2) * 255.0).round() as u8).collect() } else { Vec::new() };
     let mut levels = vec![(width, height, rgba.to_vec())];
     while let Some((w, h, prev)) = levels.last() {
         if *w == 1 && *h == 1 {
@@ -4940,9 +4957,11 @@ fn mip_chain(width: u32, height: u32, rgba: &[u8]) -> Vec<(u32, u32, Vec<u8>)> {
                     let mut sum = 0u32;
                     for (dx, dy) in [(0, 0), (1, 0), (0, 1), (1, 1)] {
                         let (sx, sy) = ((x * 2 + dx).min(w - 1), (y * 2 + dy).min(h - 1));
-                        sum += prev[((sy * w + sx) * 4 + c) as usize] as u32;
+                        let v = prev[((sy * w + sx) * 4 + c) as usize];
+                        sum += if light && c < 3 { linear[v as usize] } else { v as u32 };
                     }
-                    next[((y * nw + x) * 4 + c) as usize] = ((sum + 2) / 4) as u8;
+                    let mean = (sum + 2) / 4;
+                    next[((y * nw + x) * 4 + c) as usize] = if light && c < 3 { code[mean as usize] } else { mean as u8 };
                 }
             }
         }
