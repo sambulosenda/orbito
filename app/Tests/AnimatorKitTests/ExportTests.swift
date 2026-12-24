@@ -114,10 +114,10 @@ final class WatermarkTests: XCTestCase {
         let plain = try await still(folder, name: "plain.png", aspect: .portrait, watermark: false)
         let marked = try await still(folder, name: "marked.png", aspect: .portrait, watermark: true)
         XCTAssertGreaterThan(try difference(plain, marked, x: 0...0.4, y: 0.74...0.8), 0.2, "no mark above the captions")
-        // Two renders of the same picture can differ by a few pixels on CI's GPU (3 of 414,720 seen). A mark
-        // down here would cover thousands.
+        // Two renders of the same picture can differ by a few pixels on CI's GPU (3 of 414,720 seen, and 38 of
+        // 1,036,800 on the right). A mark in either place would cover thousands.
         XCTAssertLessThan(try difference(plain, marked, x: 0...1, y: 0.8...1), 0.00005, "the mark is where captions cover it")
-        XCTAssertEqual(try difference(plain, marked, x: 0.5...1, y: 0...1), 0, "the mark is where buttons cover it")
+        XCTAssertLessThan(try difference(plain, marked, x: 0.5...1, y: 0...1), 0.00005, "the mark is where buttons cover it")
     }
 
     func testAnExportIsUnmarkedUnlessAsked() {
