@@ -254,6 +254,14 @@ struct PackedTemplate: Codable {
         picture = try? Data(contentsOf: TemplateStore.picture(of: saved.id))
     }
 
+    /// What a file that came as `name` is called here. Only its extension is the sender's, and
+    /// that only if it's plain: a name can hold a "/" where macOS decodes one ("..%2F..%2Fx").
+    static func nameHere(_ name: String, number: Int) -> String {
+        let ext = name.split(separator: ".", omittingEmptySubsequences: false).dropFirst().last ?? ""
+        let plain = (1...8).contains(ext.count) && ext.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber) }
+        return "file-\(number)" + (plain ? ".\(ext)" : "")
+    }
+
     /// Adds it to this Mac's, as a new one.
     func unpack() throws -> SavedTemplate {
         let scratch = FileManager.default.temporaryDirectory.appendingPathComponent("template-\(UUID().uuidString)", isDirectory: true)
@@ -262,10 +270,15 @@ struct PackedTemplate: Codable {
         var out = template
         out.id = UUID()
         // Only what came in the file: a path in it is someone else's Mac's, never read here.
+        var written: [String: URL] = [:]
         out.changeFiles { url in
-            guard let data = files[url.lastPathComponent] else { return nil }
-            let here = scratch.appendingPathComponent(url.lastPathComponent)
-            return (try? data.write(to: here)) == nil ? nil : here
+            let name = url.lastPathComponent
+            if let have = written[name] { return have }
+            guard let data = files[name] else { return nil }
+            let here = scratch.appendingPathComponent(Self.nameHere(name, number: written.count + 1))
+            guard (try? data.write(to: here)) != nil else { return nil }
+            written[name] = here
+            return here
         }
         return try TemplateStore.save(out, picture: picture.flatMap { NSBitmapImageRep(data: $0)?.cgImage })
     }

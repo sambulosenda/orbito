@@ -182,6 +182,19 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(safe.style.deviceModel, "")
         XCTAssertNil(safe.screenChrome?.screenBackdropImage)
         XCTAssertNil(safe.scene)
+
+        // A name that climbs out of the folder it is unpacked in.
+        for name in ["../../x.png", "..", "/", "", "a.b/../../c", "x.p/g", "x.\0", "x.averylongextension", "x"] {
+            XCTAssertEqual(PackedTemplate.nameHere(name, number: 2), name == "../../x.png" ? "file-2.png" : "file-2", name)
+        }
+        XCTAssertEqual(PackedTemplate.nameHere("Song one.M4A", number: 1), "file-1.M4A")
+        let climbs = try XCTUnwrap(URL(string: "file:///a/..%2F..%2Fx.png"))
+        sly.template.backgroundImage = climbs
+        sly.files[climbs.lastPathComponent] = try XCTUnwrap(sly.files.values.first)
+        let image = try XCTUnwrap(try sly.unpack().backgroundImage)
+        XCTAssertEqual(image.deletingLastPathComponent().lastPathComponent.count, 36, "in the template's own folder")
+        XCTAssertEqual(image.pathExtension, "png")
+        XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
     }
 
     func testBuiltInTemplatesWithACameraFillTheVideo() {
