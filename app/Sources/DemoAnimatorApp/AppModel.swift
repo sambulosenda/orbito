@@ -206,6 +206,10 @@ final class AppModel {
     /// While on, dragging on the preview draws an area to blur.
     var drawingCensor = false
     var crop = CropSettings() { didSet { preview.setCrop(crop) } }
+    /// The code clips this window's movies were filmed from, by movie file name. A movie's page
+    /// never changes (a change films a new movie), so this only grows while the window is open,
+    /// and Undo back to an older movie still finds its page.
+    var codeClips: [String: CodeClip] = [:]
     /// Additional 3D device tracks composited in the same scene.
     var extraTracks: [DeviceTrack] = [] {
         didSet {

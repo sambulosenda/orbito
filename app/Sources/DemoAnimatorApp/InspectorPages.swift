@@ -1077,6 +1077,13 @@ struct VideoPage: View {
     let index: Int?
     let preview: PreviewController
 
+    private var codeClipURL: URL? {
+        guard let clips = model.footage?.clips, !clips.isEmpty else { return nil }
+        let k = index.flatMap { model.recording(ofSegment: $0) } ?? model.recordingAtPlayhead ?? 0
+        let url = clips[min(max(0, k), clips.count - 1)].url
+        return model.codeClip(for: url) != nil ? url : nil
+    }
+
     var body: some View {
         @Bindable var model = model
         InspectorActions {
@@ -1095,6 +1102,12 @@ struct VideoPage: View {
             .help("Drag over anything else to hide")
         }
         .buttonStyle(InspectorPillButtonStyle())
+
+        // The code clip picked (or under the playhead), when Device 1 plays one.
+        if let url = codeClipURL {
+            InspectorGroupHeader("Screen")
+            CodeClipInspector(url: url)
+        }
 
         InspectorGroupHeader("Look")
         DeviceLookSection(preview: preview)

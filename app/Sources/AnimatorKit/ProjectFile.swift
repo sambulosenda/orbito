@@ -153,6 +153,9 @@ public struct ProjectFile: Codable, Sendable {
     /// Files named above that a package never copies in: ones on this Mac that a project from
     /// another Mac named, which its owner chose not to copy.
     public var keepOutside: [String]? = nil
+    /// The pages of the code clips the project plays (each movie it names that one was filmed
+    /// from), so they can be changed and filmed again, here or on another Mac.
+    public var codeClips: [CodeClip]? = nil
 
     public init(video: String, videoRelative: String? = nil, clips: [ClipRef]? = nil, motion: MotionPreset, aspect: OutputAspect,
                 backgroundMode: BackgroundMode, color1: Rgb, color2: Rgb, backgroundImage: URL? = nil, backgroundVideo: URL? = nil,
@@ -206,7 +209,11 @@ public struct ProjectFile: Codable, Sendable {
         let extra = extraTracks?.map(\.url) ?? []
         let others = [backgroundImage, backgroundVideo, cards.logo, environmentImage, audio.music, outerVideo].compactMap { $0 }
         return [URL(fileURLWithPath: video)] + recordings + extra + others + audio.clips.map(\.url) + titles.compactMap(\.image)
+            + codeClipPictures
     }
+
+    /// The pictures code clips show: kept with the project, to film them again.
+    var codeClipPictures: [URL] { (codeClips ?? []).flatMap(\.pictures) }
 
     /// The files the project shows, which a package copies in. A background picture or video
     /// that isn't the background, and a logo with no card on, stay names only: nothing the
@@ -220,7 +227,7 @@ public struct ProjectFile: Codable, Sendable {
         let recordings = clips?.map { URL(fileURLWithPath: $0.path) } ?? []
         let extra = extraTracks?.map(\.url) ?? []
         return [URL(fileURLWithPath: video)] + recordings + extra + shown.compactMap { $0 } + audio.clips.map(\.url)
-            + titles.compactMap(\.image)
+            + titles.compactMap(\.image) + codeClipPictures
     }
 
     /// Follows files that have moved since the project was saved (`moved`: old path to where
@@ -240,6 +247,7 @@ public struct ProjectFile: Codable, Sendable {
         audio.music = now(audio.music)
         for i in audio.clips.indices { audio.clips[i].url = moved[audio.clips[i].url.path] ?? audio.clips[i].url }
         for i in titles.indices { titles[i].image = now(titles[i].image) }
+        for i in (codeClips ?? []).indices { codeClips![i].follow(moved) }
     }
 }
 

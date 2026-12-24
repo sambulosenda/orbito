@@ -670,6 +670,11 @@ struct DeviceTrackInspector: View {
         }
         .buttonStyle(InspectorPillButtonStyle())
 
+        if model.codeClip(for: track.url) != nil {
+            InspectorGroupHeader("Screen")
+            CodeClipInspector(url: track.url)
+        }
+
         InspectorGroupHeader("Look")
         InspectorSection("Device", id: "extra.hardware") {
             TextField("Name", text: $track.name)

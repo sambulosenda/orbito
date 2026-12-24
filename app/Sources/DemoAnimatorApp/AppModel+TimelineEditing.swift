@@ -64,6 +64,42 @@ extension AppModel {
         }
     }
 
+    /// Device 1 plays `clips` in place of its own (the same recordings, or new movies of them),
+    /// inside a step already under way. The cuts stay when the lengths do; otherwise the edit
+    /// starts afresh along the new length.
+    func replaceFootageClips(_ clips: [FootageClip], keepingEdits: Bool) async {
+        let kept = keepingEdits ? workingEdits : nil
+        footage = Footage(clips)
+        sourceDuration = Footage(clips).duration
+        pauses = nil
+        await reload(edits: kept ?? EditList(duration: sourceDuration))?.value
+        if !keepingEdits { preview.setTrim(start: preview.trimStart, end: preview.duration) }
+    }
+
+    /// The user's change to a code clip (its controls, in the inspector): its new movie played
+    /// wherever it plays, as one undo step named for the clip.
+    func changeCodeClip(_ old: CodeClip, to new: CodeClip, movie: URL) async {
+        let start = beginOneStep()
+        await swapCodeClip(old, for: new, movie: movie)
+        if let made = endOneStep(from: start) { autoSteps.append((made.from, made.to, "Change \(new.name)")) }
+    }
+
+    /// Adds movies after Device 1's last clip now, inside a step already under way.
+    func appendClipsNow(_ urls: [URL]) async throws {
+        guard let current = footage, !urls.isEmpty else { return }
+        let added = try await checkedClips(urls, matching: shapeReference(current))
+        var e = workingEdits
+        var end = sourceDuration
+        for clip in added {
+            e.segments.append(EditSegment(sourceStart: end, sourceEnd: end + clip.duration))
+            end += clip.duration
+        }
+        footage = Footage(current.clips + added)
+        sourceDuration = end
+        pauses = nil
+        await reload(edits: e)?.value
+    }
+
     /// Number of clips (recordings, or stretches of them) in the project.
     var clipCount: Int { footage?.clips.count ?? 0 }
 
@@ -912,6 +948,8 @@ extension AppModel {
     /// undo step instead of becoming one of its own.
     func detectTaps(amendStep: Bool = false) {
         guard let footage, !preview.isStill else { return }
+        // A page Bezelcut drew has no taps to find, and its quiet stretches are meant.
+        guard !isDrawn(footage) else { directsAfterScan = false; return }
         detectingTaps = true
         tapStatus = ""
         showTapActivity(("Looking for taps", 0))

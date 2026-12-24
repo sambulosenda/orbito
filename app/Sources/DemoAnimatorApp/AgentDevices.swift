@@ -9,7 +9,11 @@ extension AgentBridge {
         let model = try window(args, change: true)
         let op = args["op"] as? String ?? "list"
         let t0 = model.preview.trimStart
-        if op == "list" { return describe(model).merging(["devices": devices(model)]) { $1 } }
+        if op == "list" {
+            var d = describe(model).merging(["devices": devices(model)]) { $1 }
+            if let end = model.primaryVisibleEnd { d["device1_visible_until"] = end - t0 }
+            return d
+        }
 
         func track() throws -> DeviceTrack {
             guard let name = args["id"] as? String, let id = UUID(uuidString: name),
@@ -80,6 +84,11 @@ extension AgentBridge {
                     for id in made.map(\.id) { if let i = model.extraTracks.firstIndex(where: { $0.id == id }) { try self.place(&model.extraTracks[i], args, t0: t0) } }
                 }
             }
+        case "set" where args["id"] == nil && args.keys.contains("visible_until"):
+            // Device 1 leaves the scene after a time (nil: stays to the end), so later scenes can
+            // be other devices on their own.
+            let until = Self.number(args["visible_until"]).map { t0 + max(0, $0) }
+            _ = try await model.agentStep("Device 1 Leaves", agent: agent, group: group(args)) { model.primaryVisibleEnd = until }
         case "set":
             let t = try track()
             var changed = t

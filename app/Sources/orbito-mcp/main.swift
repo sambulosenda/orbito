@@ -474,7 +474,8 @@ let toolDefinitions: [[String: Any]] = [
                 "seconds": ["type": "number", "description": "freeze: how long to hold (1)."],
                 "pan_x": ["type": "number"], "pan_y": ["type": "number", "description": "move: shift across the frame, fractions of it."],
                 "zoom": ["type": "number", "description": "move: nearer (above 1) or further (0.3-3)."],
-                "hold": ["type": "boolean", "description": "move: keep the pose after (true), or ease back."]
+                "hold": ["type": "boolean", "description": "move: keep the pose after (true), or ease back."],
+                "visible_until": ["type": "number", "description": "set with no id: Device 1 leaves the scene at this time (seconds of the video), so later scenes can be other devices alone; null brings it back to the end."]
             ],
             "required": ["project", "op"]
         ]
@@ -514,6 +515,42 @@ let toolDefinitions: [[String: Any]] = [
                 "pointer_scale": ["type": "number", "description": "tap_style: a Mac recording's pointer size, 0 hides it (1.5 default)."]
             ],
             "required": ["project", "op"]
+        ]
+    ],
+    [
+        "name": "code_clip",
+        "description": "Code clips: app screens (or any designed motion) Bezelcut draws from a web page you write, filmed at a device's screen size on a clock of the page's own and played like a recording: on Device 1, on a device of its own, or after another clip. Use them when there's no recording: a made-up app, a screen not built yet, a watch face, a desktop. create: name, source (a whole HTML document: inline CSS and JS; pictures by `images`), controls (at least one: what anyone would change later, its words, colours, numbers), size (the device), duration; place says where it plays (new_project opens a window playing it as Device 1; new_device adds a device; device1 adds it after Device 1's last clip; after follows a device clip). Time: CSS animations, transitions, setTimeout and requestAnimationFrame all run on the clip's clock, and `function render(t, controls)` (seconds) is called every frame. Controls reach the page as `bezelcut.controls.<id>`, CSS `var(--<id>)`, and the words or picture of any element with data-control=\"<id>\". create, update and edit return a filmstrip (look at it), warnings (stretches where nothing moves) and the page's errors with line numbers (nothing changes then). update: new source, values, name, duration, size; edit: exact find/replace `edits` on the source; preview: the filmstrip again; get: the source and controls; list: the project's code clips. Each change is one undo step; the clip's movie is filmed again and swapped in wherever it plays. Read bezelcut_guide section \"code clips\" first.",
+        "inputSchema": [
+            "type": "object",
+            "properties": [
+                "project": ["type": "string", "description": "\"live\" or \"live:<id>\" from bezelcut_status; with place new_project (the default with no project), none."],
+                "undo_group": ["type": "string", "description": "A name for a change made over several calls: consecutive calls with the same group are one undo step."],
+                "expected_revision": ["type": "integer", "description": "Only change it if the project is still at this revision; otherwise STALE_STATE."],
+                "op": ["type": "string", "enum": ["create", "update", "edit", "preview", "get", "list"]],
+                "id": ["type": "string", "description": "update, edit, preview, get: the code clip (ids from list or create)."],
+                "name": ["type": "string", "description": "What the clip is, in a word or three (\"Now Playing\", \"Watch Face\"): its name on the timeline."],
+                "source": ["type": "string", "description": "The page: a whole HTML document, its CSS and JS inline. Lay it out at the size's CSS pixels (css_size in the result: an iPhone is 402×874)."],
+                "controls": ["type": "array", "items": ["type": "object"], "description": "[{id, type: text|color|number|toggle|choice|image, label, default, min?, max?, step?, options?}]: what people would change about this clip. A color is #RRGGBB; an image's value is a picture's absolute path."],
+                "values": ["type": "object", "description": "Control values by id, e.g. {\"title\": \"Midnight Bloom\", \"accent\": \"#FF4FA3\"}. update merges them into the clip's."],
+                "reset_values": ["type": "boolean", "description": "update: every control back to its default first."],
+                "images": ["type": "object", "description": "Pictures the page uses, by the file name it uses for them: {\"cover.png\": \"/abs/path/cover.png\"}."],
+                "size": ["type": "string", "enum": ["iphone", "iphone-pro-max", "iphone-duo", "iphone-duo-cover", "watch", "watch-ultra", "laptop", "mac-window", "pixel-10-pro", "pixel-10-pro-xl", "galaxy-s26-ultra"], "description": "The screen it's drawn for (default iphone). The device it plays on is picked from it, as for a recording."],
+                "width": ["type": "integer", "description": "Instead of size: the movie's width in pixels."],
+                "height": ["type": "integer"],
+                "pixel_scale": ["type": "number", "description": "With width and height: pixels per CSS pixel (2)."],
+                "duration": ["type": "number", "description": "Seconds (0.2-60; default 5)."],
+                "fps": ["type": "number", "enum": [24, 25, 30, 60], "description": "Frames a second (30; 60 for fast motion)."],
+                "place": ["type": "string", "enum": ["new_project", "new_device", "device1", "after", "cover", "none"], "description": "create: where it plays. cover: an iPhone Duo's cover screen, seen while it's shut (size iphone-duo-cover)."],
+                "after": ["type": "string", "description": "place after: the device clip it follows (edit_devices list)."],
+                "start": ["type": "number", "description": "place new_device: when the device appears, seconds of the video."],
+                "layout": ["type": "string", "enum": ["angledPair", "sideBySide", "heroAndSupport", "fan", "sequence"], "description": "place new_device: arrange all the devices."],
+                "x": ["type": "number"], "y": ["type": "number"], "z": ["type": "number"],
+                "yaw": ["type": "number"], "pitch": ["type": "number"], "roll": ["type": "number"],
+                "device_scale": ["type": "number", "description": "place new_device: its size against Device 1."],
+                "edits": ["type": "array", "items": ["type": "object"], "description": "edit: [{find, replace, all?}], applied in order; each find copied exactly from get's source."],
+                "frames": ["type": "integer", "description": "How many moments the filmstrip shows (2-10, default 6)."]
+            ],
+            "required": ["op"]
         ]
     ],
     [
@@ -1637,6 +1674,19 @@ func callTool(name: String, args given: [String: Any]) async -> [String: Any] {
                 if made["isError"] == nil, let image = (made["content"] as? [[String: Any]])?.first(where: { $0["type"] as? String == "image" }) {
                     result["content"] = [image] + (result["content"] as? [[String: Any]] ?? [])
                 }
+            }
+            return result
+
+        case "code_clip":
+            guard args["op"] is String else { return toolResult("missing required parameter: op", isError: true) }
+            try await ensureOrbitoRunning()
+            var r = try AgentLink.call("code_clip", args: args, agent: agentName, timeout: 900)
+            // The filmstrip, as a picture.
+            guard let path = r["preview"] as? String, let png = try? Data(contentsOf: URL(fileURLWithPath: path)) else { return toolResult(r) }
+            r["preview"] = path
+            var result = toolResult(r)
+            if let text = result["content"] as? [[String: Any]] {
+                result["content"] = [["type": "image", "data": png.base64EncodedString(), "mimeType": "image/png"]] + text
             }
             return result
 

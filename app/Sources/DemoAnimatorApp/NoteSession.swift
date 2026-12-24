@@ -144,7 +144,7 @@ final class NoteSession {
                           "polish_project", "generate_captions", "undo", "edit_recording"]
     static let refused = ["export_project", "save_project", "create_project", "open_project", "open_in_bezelcut",
                           "render_demo", "make_video", "make_videos_for_app", "record", "simulator_app",
-                          "list_simulators", "gesture", "inspect_media", "analyze_recording"]
+                          "list_simulators", "gesture", "inspect_media", "analyze_recording", "code_clip"]
 
     private static var socket: URL { AgentLink.socketURL(bundleID: Bundle.main.bundleIdentifier ?? AgentLink.mainBundleID) }
 
