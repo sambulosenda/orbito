@@ -330,6 +330,12 @@ final class DirectorAndAgentBridgeTests: XCTestCase {
         let phone = try await callBridge("set_style", args: ["project": id, "device": "iphone-pro", "hand": "light", "hand_types": types])
         XCTAssertNotNil(phone["error"], "a phone has no keys")
         XCTAssertTrue(model.typing.isEmpty)
+        let none = try await callBridge("set_style", args: ["project": id, "device": "macbook-pro-14", "hand": "none", "hand_types": types])
+        XCTAssertNotNil(none["error"], "no hand to type")
+        // A template's lights stay when the same call turns the room down.
+        _ = try await callBridge("set_style", args: ["project": id, "template": "Blinds", "room_light": 0.3])
+        XCTAssertFalse(model.style.lights.isEmpty)
+        XCTAssertEqual(model.style.roomLight, 0.3, accuracy: 0.001)
         _ = try await callBridge("set_style", args: ["project": id, "device": "macbook-pro-14", "hand": "light", "hand_types": types, "hand_touch_screen": true])
         XCTAssertEqual(model.typing.map(\.text), ["hello"])
         XCTAssertEqual(model.typing.first?.rate, 9)

@@ -23,6 +23,21 @@ public struct TypedText: Identifiable, Equatable, Sendable, Codable {
         self.rate = min(max(rate, Self.rates.lowerBound), Self.rates.upperBound)
     }
 
+    enum CodingKeys: String, CodingKey { case id, text, start, rate, recorded }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(text: try c.decode(String.self, forKey: .text), start: min(try c.decode(Double.self, forKey: .start), 86_400),
+                  rate: try c.decode(Double.self, forKey: .rate))
+        id = try c.decode(UUID.self, forKey: .id)
+        recorded = try c.decodeIfPresent([Keystroke].self, forKey: .recorded)?.map { k in
+            Keystroke(t: min(max(k.t, 0), 86_400), keys: k.keys, until: k.until.map { min(max($0, 0), 86_400) })
+        }
+    }
+
+    /// The most keys a recording's typing is shown with: hours of it.
+    private static let mostKeys = 100_000
+
     public init(recorded keys: [Keystroke]) {
         self.init(text: "", start: keys.map(\.t).min() ?? 0)
         recorded = keys.sorted { $0.t < $1.t }
@@ -35,9 +50,11 @@ public struct TypedText: Identifiable, Equatable, Sendable, Codable {
             let shortcuts = recorded.compactMap { Typing.key($0.keys, at: $0.t) }
             // What was typed isn't known, nor how many keys: letters as they come in English.
             let letters = String(repeating: "the hands can type it all on time and so in turn ", count: 4)
+            var left = Self.mostKeys
             let typed = recorded.flatMap { k in
                 var keys: [TypedKey] = [], from = k.t
-                while let until = k.until, let last = Self.spell(letters, from: from, rate: Self.defaultRate).last {
+                defer { left -= keys.count }
+                while keys.count < left, let until = k.until, let last = Self.spell(letters, from: from, rate: Self.defaultRate).last {
                     keys += Self.spell(letters, from: from, rate: Self.defaultRate).filter { $0.t < until }
                     guard last.t < until else { break }
                     from = last.t + 0.2

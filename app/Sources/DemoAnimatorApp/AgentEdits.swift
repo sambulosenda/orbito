@@ -766,8 +766,8 @@ extension AgentBridge {
                 if hold == false, !Hands.canOnlyPoint(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
                 }
-                if touch == true || types?.isEmpty == false, !Hands.opensLid(model.style) {
-                    throw Refusal("BAD_REQUEST", "hand_touch_screen and hand_types are for a hand on a 3D laptop.")
+                if touch == true || types?.isEmpty == false, !Hands.opensLid(model.style) || model.style.hand == 0 {
+                    throw Refusal("BAD_REQUEST", "hand_touch_screen and hand_types are for a hand on a 3D laptop: give it one with `hand`.")
                 }
                 if both == true, !Hands.canBeInBoth(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_both (two hands) is for a 3D iPhone Duo.")
@@ -1082,7 +1082,12 @@ extension AgentBridge {
             var look = LightLook(model.style)
             do { try look.apply(args) } catch let wrong as LightLook.Wrong { throw Refusal("BAD_LIGHT", wrong.message) }
             parts.append("Lights")
-            changes.append { look.put(on: &model.style) }
+            // On the lights as they are by then: a template or look in this call may bring its own.
+            changes.append {
+                var look = LightLook(model.style)
+                try? look.apply(args)
+                look.put(on: &model.style)
+            }
         }
         // On-screen UI chrome (iOS status bar, macOS browser frame, menu bar, dock, desktop padding).
         let chromeKeys = ["status_bar", "status_bar_time", "browser_frame", "browser_url", "menu_bar", "dock",

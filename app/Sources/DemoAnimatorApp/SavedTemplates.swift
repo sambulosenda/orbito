@@ -42,6 +42,21 @@ struct SavedTemplate: Codable, Identifiable, Equatable {
     var devices: [DeviceTrack]
     /// Its music (none in templates saved before it was kept).
     var music: [AudioClip]? = nil
+    /// The devices played one after another (Sequence) rather than together.
+    var inSequence: Bool? = nil
+
+    /// Its times brought within a day: ones from a file someone sent can be anything.
+    mutating func boundTimes() {
+        func time(_ t: Double) -> Double { t.isFinite ? min(max(t, -86_400), 86_400) : 0 }
+        length = max(0.1, time(length))
+        for i in titles.indices { (titles[i].start, titles[i].duration) = (time(titles[i].start), max(0, time(titles[i].duration))) }
+        for i in folds.indices { folds[i].at = time(folds[i].at) }
+        for i in devices.indices { (devices[i].start, devices[i].duration) = (time(devices[i].start), max(0, time(devices[i].duration))) }
+        for i in (music ?? []).indices {
+            music![i].start = time(music![i].start)
+            music![i].duration = music![i].duration.map { max(0, time($0)) }
+        }
+    }
 
     /// The music in a video of `new` seconds.
     func music(length new: Double) -> [AudioClip] {
@@ -115,13 +130,17 @@ struct SavedTemplate: Codable, Identifiable, Equatable {
     }
 
     /// The style on `current`'s device where the template's is of another kind: a phone's
-    /// recording doesn't go on a laptop.
+    /// recording doesn't go on a laptop, nor a window's, which is shown on its own.
     func style(on current: Style) -> Style {
-        func kind(_ d: DeviceSize) -> Int { d.isLaptop || d.isMonitor ? 0 : d.isWatch ? 1 : 2 }
+        func kind(_ s: Style) -> Int {
+            let d = s.deviceSize
+            return d.isLaptop || d.isMonitor ? (s.screenOnly ? 3 : 0) : d.isWatch ? 1 : 2
+        }
         var s = style
-        guard kind(s.deviceSize) != kind(current.deviceSize) else { return s }
+        guard kind(s) != kind(current) else { return s }
         (s.deviceSize, s.deviceModel, s.deviceColor, s.watchBand) = (current.deviceSize, current.deviceModel, current.deviceColor, current.watchBand)
         (s.customFinish, s.customFinishColor, s.hideNotch) = (current.customFinish, current.customFinishColor, current.hideNotch)
+        (s.screenOnly, s.flat) = (current.screenOnly, current.flat)
         return s
     }
 
@@ -229,7 +248,14 @@ enum TemplateStore {
         try enc.encode(template).write(to: folder(of: template.id).appendingPathComponent("template.json"), options: .atomic)
     }
 
-    static func delete(_ id: UUID) throws { try FileManager.default.removeItem(at: folder(of: id)) }
+    /// Takes it off the list. Its pictures, video and music stay: a project it was used on plays
+    /// them from here until it is saved with copies of its own.
+    static func delete(_ id: UUID) throws {
+        let dir = folder(of: id), files = FileManager.default
+        try files.removeItem(at: dir.appendingPathComponent("template.json"))
+        try? files.removeItem(at: picture(of: id))
+        if try files.contentsOfDirectory(atPath: dir.path).allSatisfy({ $0 == ".DS_Store" }) { try files.removeItem(at: dir) }
+    }
 }
 
 /// A template with its files in it, to send to someone.
@@ -269,6 +295,7 @@ struct PackedTemplate: Codable {
         defer { try? FileManager.default.removeItem(at: scratch) }
         var out = template
         out.id = UUID()
+        out.boundTimes()
         // Only what came in the file: a path in it is someone else's Mac's, never read here.
         var written: [String: URL] = [:]
         out.changeFiles { url in
@@ -308,7 +335,7 @@ extension AppModel {
                 (t.url, t.name) = (URL(fileURLWithPath: "/"), "")
                 return t
             },
-            music: audio.clips.filter { $0.lane == .music })
+            music: audio.clips.filter { $0.lane == .music }, inSequence: playsInSequence ? true : nil)
     }
 
     /// Saves the project's whole scene under a name you type (or `given`), with a picture of the
@@ -365,6 +392,7 @@ extension AppModel {
         let rows = deviceTracks.filter { $0.lane == nil }
         var tracks: [UUID: UUID] = [:]
         if !saved.devices.isEmpty, rows.count >= saved.devices.count {
+            if playsInSequence, saved.inSequence != true { leaveSequence() }
             for (from, to) in zip(saved.devices, rows) {
                 tracks[from.id] = to.id
                 extraTracks = extraTracks.map { t in
@@ -375,6 +403,7 @@ extension AppModel {
                 }
             }
             (primaryPlacement, activeLayout) = (saved.primaryPlacement, nil)
+            if saved.inSequence == true { applyLayoutWithoutCheckpoint(.sequence) }
         }
         shots = saved.shots(length: length) { tracks[$0] }
         selectedShot = nil

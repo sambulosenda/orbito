@@ -312,6 +312,54 @@ extension AppModel {
         // MultiDeviceLayout.handoffTransition); the video's own Leave stays the user's choice.
     }
 
+    /// Asked before the video's shape changes from `old`, to be called after: arranges the devices
+    /// again as `layout` has them in the new one. When each shows, how it comes and goes, and any
+    /// turn given by hand stay as they are.
+    func rearranging(_ layout: MultiDeviceLayout, from old: OutputAspect) -> () -> Void {
+        let rows = deviceTracks.filter { $0.lane == nil }
+        let (was, visibleEnd) = (style, primaryVisibleEnd)
+        var (s, p, tracks) = (style, primaryPlacement, rows)
+        fillAspects(&tracks)
+        layout.apply(primaryDuration: preview.primaryDuration, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks,
+                     frame: frameAspect(of: old), primaryAspect: shownAspect)
+        let turned = abs(was.deviceYawDeg - s.deviceYawDeg) > 0.1
+        return { [self] in
+            applyLayoutWithoutCheckpoint(layout)
+            var now = style
+            now.devicePitchDeg = was.devicePitchDeg
+            if turned { now.deviceYawDeg = was.deviceYawDeg }
+            if now != style { style = now }
+            primaryVisibleEnd = visibleEnd
+            extraTracks = extraTracks.map { t in
+                guard let i = rows.firstIndex(where: { $0.id == t.id }) else { return t }
+                var t = t
+                (t.start, t.enter, t.leave, t.linked, t.pitchDeg) = (rows[i].start, rows[i].enter, rows[i].leave, rows[i].linked, rows[i].pitchDeg)
+                if abs(rows[i].yawDeg - tracks[i].yawDeg) > 0.1 { t.yawDeg = rows[i].yawDeg }
+                return t
+            }
+        }
+    }
+
+    /// Whether the devices play one after another, as Sequence sets them.
+    var playsInSequence: Bool {
+        let rows = deviceTracks.filter { $0.lane == nil }
+        guard primaryVisibleEnd != nil, !rows.isEmpty else { return false }
+        return activeLayout == .sequence || rows.allSatisfy { !$0.linked && $0.start > 0 && $0.posX == 0 && $0.posY == 0 && $0.posZ == 0 }
+    }
+
+    /// Has every device there together from the start, after a Sequence.
+    func leaveSequence() {
+        primaryVisibleEnd = nil
+        let first = Dictionary(uniqueKeysWithValues: deviceTracks.filter { $0.lane == nil }.map { ($0.id, $0.start) })
+        extraTracks = extraTracks.map { t in
+            guard !t.isFaceCam, let start = first[t.row] else { return t }
+            var t = t
+            t.start = max(0, t.start - start)
+            (t.enter, t.leave) = (nil, nil)
+            return t
+        }
+    }
+
     /// The output's width over its height.
     var frameAspect: Float { frameAspect(of: aspect) }
 
@@ -334,7 +382,7 @@ extension AppModel {
     }
 
     /// The layout the devices still stand in, as it arranges them in `shape`: nil once one of
-    /// them has been moved, turned or resized by hand.
+    /// them has been moved or resized by hand (`rearrange` keeps a turn or a time of their own).
     func standingLayout(in shape: OutputAspect) -> MultiDeviceLayout? {
         let rows = deviceTracks.filter { $0.lane == nil }
         guard !rows.isEmpty, input != nil else { return nil }

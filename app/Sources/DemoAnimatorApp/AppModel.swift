@@ -105,8 +105,8 @@ final class AppModel {
     var aspect: OutputAspect = .landscape {
         didSet {
             // Devices still standing as a layout put them are arranged again for the new shape.
-            let layout = !restoring && aspect != oldValue ? standingLayout(in: oldValue) : nil
-            defer { if let layout { applyLayoutWithoutCheckpoint(layout) } }
+            let rearrange = !restoring && aspect != oldValue ? standingLayout(in: oldValue).map { rearranging($0, from: oldValue) } : nil
+            defer { rearrange?() }
             preview.setAspect(aspect, customSize: customSize)
             // The resting size follows the shape, unless it has been set by hand or by a framing
             // (and not while a project or an undo step is being put back: that brings its own size).
@@ -893,6 +893,7 @@ final class AppModel {
     func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL?, recovered: Bool = false, unsaved: Bool = false) {
         // Scans of the recording being replaced stop here, and what they found goes with it.
         cancelActivity()
+        lastTemplate = nil
         loadingProject = true
         // What was unsaved in the window is given up from here (its owner was asked).
         hasRecoveredChanges = false
