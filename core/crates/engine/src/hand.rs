@@ -961,8 +961,8 @@ pub fn nudge(tracks: &[TouchTrack], t: f64, half: Vec2) -> Mat4 {
         * Mat4::from_translation(-held)
 }
 
-const P_PRESS: f64 = 0.075;
-const P_LIFT: f64 = 0.13;
+pub(crate) const P_PRESS: f64 = 0.075;
+pub(crate) const P_LIFT: f64 = 0.13;
 const P_LINGER: f64 = 0.16;
 /// A hovering fingertip is this far off the glass, in the device's units (2 to its height).
 const P_HOVER: f32 = 0.13;
@@ -1384,6 +1384,16 @@ impl HandModel {
         self.deform(&globals, &rotations, to_own, None)
     }
 
+    /// `pointer` with the wrist that its file leaves as the model has it, so it can turn into
+    /// another file's (`Pointing::turning`).
+    pub fn with_wrist(&self, pointer: &Pointer) -> Pointer {
+        let mut p = pointer.clone();
+        if !p.rotations.iter().any(|(n, _)| n == "wrist.R") {
+            p.rotations.extend(self.joints.iter().find(|j| j.name == "wrist.R").map(|j| (j.name.clone(), j.rotation)));
+        }
+        p
+    }
+
     /// The same hand's fingers, palm and forearm as limbs.
     pub fn pointing_limbs(&self, pose: &Pointing) -> Vec<Limb> {
         let (_, globals, to_own) = self.pose_across(pose);
@@ -1416,7 +1426,11 @@ impl HandModel {
             None => p.tip,
         } };
         let at = pose.turning.map_or(tip(pose.of), |(other, ..)| tip(pose.of).lerp(tip(other), over));
-        let axis = pose.of.axis;
+        // (`pointer.txt`'s is along its finger, the others' along the arm)
+        let axis = match pose.turning {
+            Some((other, _, k)) if other.axis != pose.of.axis => pose.of.axis.lerp(other.axis, k).normalize(),
+            _ => pose.of.axis,
+        };
         let own = (own - axis * own.dot(axis)).normalize();
         let basis = Mat3::from_cols(axis, own, axis.cross(own));
         (rotations, globals, Mat4::from_mat3(basis.inverse()) * Mat4::from_translation(-at))

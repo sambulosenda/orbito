@@ -9,7 +9,7 @@ use crate::laptop::{self, key, LaptopBase};
 use crate::lid_hand::Arm;
 use crate::mesh::PhoneDims;
 use crate::pad_hand::LaptopHand;
-use glam::{Vec2, Vec3};
+use glam::{Mat4, Vec2, Vec3};
 
 /// How long the hands take to come and to leave, or to go to the keys from the trackpad.
 pub const COME: f64 = 0.70;
@@ -191,6 +191,111 @@ pub fn spans(plan: &Plan, offset: f64, from: f64, angle: impl Fn(f64) -> f32) ->
         .collect()
 }
 
+/// A hand's way straight from the screen it touched to the keys, or back: over `from`...`to`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Crossing {
+    pub from: f64,
+    pub to: f64,
+    /// Which touch it goes from, or to.
+    pub touch: usize,
+    pub to_keys: bool,
+}
+
+/// One time a hand is at the screen, away from the keys: for the touches `first`...`last`.
+#[derive(Clone, Copy, Debug)]
+struct Trip {
+    from: f64,
+    to: f64,
+    first: usize,
+    last: usize,
+}
+
+/// How one hand shares its time between a laptop's screen and its keys, in the video's seconds.
+#[derive(Clone, Debug, Default)]
+pub struct Turns {
+    /// Which of the touches it plays.
+    pub plays: Vec<bool>,
+    trips: Vec<Trip>,
+    crossings: Vec<Crossing>,
+}
+
+/// Where a hand is at a moment.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Turn {
+    /// Crossing, and how far it is to the keys.
+    Crossing(Crossing, f32),
+    /// At the screen, for these touches (the first and the last).
+    Screen(usize, usize),
+    /// On the keys, or neither has to do with the other.
+    Own,
+}
+
+impl Turns {
+    /// `touches` are the hand's, from when to when, in order; `spans` when hands type. It goes to
+    /// the screen and back between its keys where there is time to; else it doesn't play the touch.
+    pub fn new(plan: &Plan, right: bool, spans: &[[f64; 2]], offset: f64, touches: &[[f64; 2]]) -> Turns {
+        /// The least a crossing takes, and how close to a key it may start and end.
+        const QUICK: f64 = 0.28;
+        const OFF: f64 = 0.08;
+        let (comes, goes) = (crate::hand::POINT_IN, crate::hand::POINT_OUT);
+        let mut turns = Turns { plays: vec![true; touches.len()], ..Turns::default() };
+        if spans.is_empty() { return turns }
+        // Its keys, each with the span it is in.
+        let keys: Vec<([f64; 2], [f64; 2])> = plan.hands[right as usize].iter()
+            .map(|p| [p.from - offset, p.to - offset])
+            .filter_map(|k| Some((k, *spans.iter().find(|s| k[0] >= s[0] && k[0] <= s[1])?)))
+            .collect();
+        'again: loop {
+            (turns.trips, turns.crossings) = (Vec::new(), Vec::new());
+            let plays: Vec<usize> = (0..touches.len()).filter(|i| turns.plays[*i]).collect();
+            for (n, &i) in plays.iter().enumerate() {
+                let [begin, end] = touches[i];
+                let near = |j: Option<&usize>| j.map(|j| touches[*j]);
+                let (before, after) = (near(n.checked_sub(1).and_then(|n| plays.get(n))), near(plays.get(n + 1)));
+                let mid = (begin + end) / 2.0;
+                let next = keys.partition_point(|k| k.0[0] < mid);
+                // The key before it that the hand comes from, and the one after it that it goes to.
+                let last = next.checked_sub(1).map(|k| keys[k]).filter(|(k, s)| s[1] + COME > begin - comes && before.is_none_or(|b| b[1] < k[0]));
+                let then = keys.get(next).copied().filter(|(k, s)| s[0] - COME < end + goes && after.is_none_or(|a| a[0] > k[0]));
+                let mut trip = Trip { from: begin - comes, to: end + goes, first: i, last: i };
+                // (it doesn't go to the keys only to rest there)
+                for s in spans.iter().filter(|s| s[0] - COME < end + goes && s[1] + COME > begin - comes) {
+                    if last.is_none() && before.is_none_or(|b| b[1] + goes < s[0] - COME) { trip.from = trip.from.min(s[0] - COME) }
+                    if then.is_none() && after.is_none_or(|a| a[0] - comes > s[1] + COME) { trip.to = trip.to.max(s[1] + COME) }
+                }
+                if let Some((key, span)) = last {
+                    let to = begin - crate::hand::P_PRESS;
+                    let from = (to - COME).min(span[1]).max(key[1] + OFF);
+                    if to - from < QUICK { turns.plays[i] = false; continue 'again }
+                    turns.crossings.push(Crossing { from, to, touch: i, to_keys: false });
+                    trip.from = from;
+                }
+                if let Some((key, span)) = then {
+                    let from = end + crate::hand::P_LIFT;
+                    let to = (from + COME).max(span[0]).min(key[0] - OFF);
+                    if to - from < QUICK { turns.plays[i] = false; continue 'again }
+                    turns.crossings.push(Crossing { from: from.max(to - COME), to, touch: i, to_keys: true });
+                    trip.to = to;
+                }
+                match turns.trips.last_mut() {
+                    // (one time there for touches with no key between)
+                    Some(t) if last.is_none() && trip.from < t.to => (t.to, t.last) = (trip.to, i),
+                    _ => turns.trips.push(trip),
+                }
+            }
+            return turns;
+        }
+    }
+
+    pub fn at(&self, t: f64) -> Turn {
+        if let Some(c) = self.crossings.iter().find(|c| t >= c.from && t < c.to) {
+            let k = ease((t - c.from) / (c.to - c.from));
+            return Turn::Crossing(*c, if c.to_keys { k } else { 1.0 - k });
+        }
+        self.trips.iter().find(|x| t >= x.from && t < x.to).map_or(Turn::Own, |x| Turn::Screen(x.first, x.last))
+    }
+}
+
 /// A laptop's keyboard, as the hands need it.
 pub struct Keyboard<'a> {
     pub dims: &'a PhoneDims,
@@ -320,8 +425,19 @@ impl Keyboard<'_> {
 
     /// The hands of the laptop at `t` (the video's seconds): the one that does everything else (the
     /// `left` one, or the right) and the one that only types. `other` is what the first does when
-    /// it isn't typing; it goes to the keys from there, and back.
-    pub fn hands(&self, plan: &Plan, spans: &[[f64; 2]], offset: f64, t: f64, left: bool, other: impl Fn(f64) -> Option<LaptopHand>) -> [Option<LaptopHand>; 2] {
+    /// it isn't typing; it goes to the keys from there, and back. `turns` are both hands' at the
+    /// screen, and `there` where the first (0) or the other is at it as a crossing starts or ends.
+    #[allow(clippy::too_many_arguments)]
+    pub fn hands(&self, plan: &Plan, spans: &[[f64; 2]], offset: f64, t: f64, left: bool, other: impl Fn(f64) -> Option<LaptopHand>, turns: &[Turns; 2], there: impl Fn(usize, &Crossing) -> Mat4) -> [Option<LaptopHand>; 2] {
+        let own = self.own_hands(plan, spans, offset, t, left, other);
+        std::array::from_fn(|i| match turns[i].at(t) {
+            Turn::Own => own[i],
+            Turn::Screen(..) => None,
+            Turn::Crossing(c, k) => Some(self.hand(plan, left == (i == 1), t + offset, 0.0, !c.to_keys).from_screen(there(i, &c), k)),
+        })
+    }
+
+    fn own_hands(&self, plan: &Plan, spans: &[[f64; 2]], offset: f64, t: f64, left: bool, other: impl Fn(f64) -> Option<LaptopHand>) -> [Option<LaptopHand>; 2] {
         let Some(&[from, to]) = spans.iter().find(|s| t >= s[0] - COME && t < s[1] + COME) else { return [other(t), None] };
         let at = t + offset;
         let leaving = t > to;
@@ -417,7 +533,7 @@ mod tests {
             assert_eq!(on.len(), 1);
             for (right, press) in [false, true].into_iter().flat_map(|right| plan.hands[right as usize].iter().map(move |p| (right, p))) {
                 let t = press.from + 0.005;
-                let [first, second] = r.keyboard().hands(&plan, &on, 0.0, t, false, |_| None);
+                let [first, second] = r.keyboard().hands(&plan, &on, 0.0, t, false, |_| None, &Default::default(), |_, _| Mat4::IDENTITY);
                 let o = if right { first } else { second }.unwrap();
                 let joints = o.pose(&lid, None, Some(&keys));
                 let skin = o.vertices(&model, &joints, &r.base, r.unit, !right);
@@ -449,7 +565,7 @@ mod tests {
         let mut t = 0.9;
         let mut bad = Vec::new();
         while t < 11.5 {
-            let now = r.keyboard().hands(&plan, &on, 0.0, t, false, |_| None);
+            let now = r.keyboard().hands(&plan, &on, 0.0, t, false, |_| None, &Default::default(), |_, _| Mat4::IDENTITY);
             for (a, b) in before.iter().zip(&now) {
                 if let (Some(a), Some(b)) = (a, b) {
                     let step = (a.arm.ball - b.arm.ball).length() / r.unit;
@@ -463,7 +579,7 @@ mod tests {
         }
         for i in 0..20 {
             let t = 2.0 + i as f64 * 0.1;
-            let hands = r.keyboard().hands(&plan, &on, 0.0, t, false, |_| None);
+            let hands = r.keyboard().hands(&plan, &on, 0.0, t, false, |_| None, &Default::default(), |_, _| Mat4::IDENTITY);
             let limbs = |o: LaptopHand, left: bool| -> Vec<_> { model.pointing_limbs(&o.pose(&lid, None, Some(&keys))).iter().map(|l| l.transformed(&o.arm.place(&r.base, r.unit, left), r.unit)).collect() };
             let (a, b) = (limbs(hands[0].unwrap(), false), limbs(hands[1].unwrap(), true));
             let along = |l: &crate::hand::Limb| { let (a, b) = (l.a, l.b); (0..=8).map(move |i| a.lerp(b, i as f32 / 8.0)).collect::<Vec<_>>() };
@@ -511,6 +627,106 @@ mod tests {
                 if deck < 0.0 || glass < -4.0 { bad.push(format!("{size:?} at {x:.2} {y:.2} left {left} away {away}: {deck:.1} mm over the deck, {glass:.1} over the glass")) }
             }
         }
+        assert!(bad.is_empty(), "{} of them\n{}", bad.len(), bad.join("\n"));
+    }
+
+    #[test]
+    fn a_hand_goes_straight_from_the_screen_to_the_keys_and_back() {
+        // "jump" is the right hand's: j, u, m, p at 5.0, 5.2, 5.4, 5.6 s.
+        let plan = Plan::new(&typed("jump", 5.0, 5.0));
+        let on = spans(&plan, 0.0, 0.0, |_| 100.0);
+        let turns = |touches: &[[f64; 2]]| Turns::new(&plan, true, &on, 0.0, touches);
+        // Long before: it leaves the picture between, as ever.
+        let far = turns(&[[1.0, 1.1]]);
+        assert_eq!((far.plays.clone(), far.crossings.len()), (vec![true], 0));
+        assert_eq!(far.at(4.5), Turn::Own);
+        // A click in a field, then the words.
+        let click = turns(&[[4.1, 4.2]]);
+        assert_eq!(click.plays, [true]);
+        assert_eq!(click.at(4.15), Turn::Screen(0, 0));
+        assert!(matches!(click.at(4.6), Turn::Crossing(c, k) if c.to_keys && k > 0.0 && k < 1.0), "{click:?}");
+        assert_eq!(click.at(4.95), Turn::Own);
+        assert!(click.crossings[0].to <= 5.0);
+        // The words, then a click.
+        let after = turns(&[[6.4, 6.5]]);
+        assert!(matches!(after.crossings[..], [c] if !c.to_keys && c.from > 5.67 && c.to < 6.4), "{after:?}");
+        // Too close to a key, or on one: not its hand's.
+        for t in [4.75, 5.3, 5.75] { assert_eq!(turns(&[[t, t + 0.1]]).plays, [false], "{t}") }
+        // One it can't play is not in the way of one that it can.
+        let two = turns(&[[4.1, 4.2], [4.75, 4.85]]);
+        assert_eq!((two.plays.clone(), two.crossings.len()), (vec![true, false], 1), "{two:?}");
+        // Two clicks before: one time at the screen, and one way down.
+        let pair = turns(&[[3.4, 3.5], [4.1, 4.2]]);
+        assert_eq!((pair.trips.len(), pair.crossings.len()), (1, 1), "{pair:?}");
+        assert_eq!(pair.at(3.8), Turn::Screen(0, 1));
+        // Between two fields: up and down again.
+        let mut keys = typed("jump", 5.0, 5.0);
+        keys.extend(typed("jump", 7.6, 5.0));
+        let plan = Plan::new(&keys);
+        let on = spans(&plan, 0.0, 0.0, |_| 100.0);
+        let between = Turns::new(&plan, true, &on, 0.0, &[[6.5, 6.6]]);
+        assert_eq!((between.plays.clone(), between.crossings.len()), (vec![true], 2), "{between:?}");
+        // The other hand stays on the keys.
+        let left = Turns::new(&plan, false, &on, 0.0, &[]);
+        assert!((0..100).all(|i| left.at(i as f64 * 0.1) == Turn::Own));
+    }
+
+    #[test]
+    fn a_hand_does_not_jump_on_its_way_from_the_screen() {
+        let (model, _, keyboard) = hand();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../app/Resources/Hands");
+        let pointer = Pointer::parse(&std::fs::read_to_string(dir.join("pointer.txt")).unwrap()).unwrap();
+        let mut touching = model.pointing(&pointer).0.vertices;
+        crate::lid_hand::lengthen(&mut touching);
+        let whole = model.with_wrist(&pointer);
+        let one = |size: DeviceSize, left: bool, x: f32, y: f32| -> Vec<String> {
+            let mut bad = Vec::new();
+            let r = rig(size);
+            let word = if left { "fades" } else { "jump" };
+            let mut keys = typed(word, 5.0, 5.0);
+            keys.extend(typed(word, 7.8, 5.0));
+            let plan = Plan::new(&keys);
+            let on = spans(&plan, 0.0, 0.0, |_| 100.0);
+            let turns = [Turns::new(&plan, !left, &on, 0.0, &[[4.0, 4.1], [6.7, 6.8]]), Turns::default()];
+            assert_eq!(turns[0].crossings.len(), 3);
+            let pose = crate::hand::PointerPose { at: [x, y], lift: 1.0, away: 0.0, press: 0.0 };
+            let there = crate::hand::laptop_placement(&touching, pose, r.d.screen_half(), r.d.screen_z, r.unit, left, &r.base);
+            let skin = |t: f64| -> Vec<Vec3> {
+                let h = r.keyboard().hands(&plan, &on, 0.0, t, left, |_| None, &turns, |_, _| there)[0].expect("a hand");
+                let first = if h.screen.is_some() { &whole } else { &keyboard };
+                h.vertices(&model, &h.pose(first, None, Some(&keyboard)), &r.base, r.unit, left).iter().step_by(23).map(|v| Vec3::from(v.pos)).collect()
+            };
+            let still: Vec<Vec3> = touching.iter().step_by(23).map(|v| there.transform_point3(Vec3::from(v.pos))).collect();
+            let far = |a: &[Vec3], b: &[Vec3]| a.iter().zip(b).map(|(a, b)| (*a - *b).length()).fold(0.0f32, f32::max) / r.unit * 1000.0;
+            // (the way down before the first word is the way down after it)
+            for c in &turns[0].crossings[1..] {
+                let (screen, keys) = if c.to_keys { (c.from + 1e-4, c.to) } else { (c.to - 1e-4, c.from) };
+                // From just where it was at the screen, to just where it is on the keys.
+                let off = far(&skin(screen), &still);
+                if off > 2.0 { bad.push(format!("{size:?} left {left} {x} {y}: {off:.1} mm from where it stood at the screen")) }
+                let off = far(&skin(keys - 1e-3), &skin(keys + 1e-3));
+                if off > 4.0 { bad.push(format!("{size:?} left {left} {x} {y}: {off:.1} mm at the keys")) }
+                let (mut deck, mut glass, mut at) = (f32::MAX, f32::MAX, 0.0);
+                for i in 0..=8 {
+                    let t = c.from + (c.to - c.from) * (i as f64 / 8.0).clamp(0.001, 0.999);
+                    for p in skin(t) {
+                        let (px, along, over) = r.on_deck(p);
+                        if px.abs() < r.d.half_w && along > 0.0 && along < r.base.depth && over < deck { (deck, at) = (over, i as f32 / 8.0) }
+                        glass = glass.min((p.z - r.d.screen_z) / r.unit * 1000.0);
+                    }
+                }
+                if deck < -3.0 || glass < -4.0 { bad.push(format!("{size:?} left {left} {x} {y} to keys {}: {deck:.1} mm over the deck at {at:.2}, {glass:.1} over the glass", c.to_keys)) }
+            }
+            bad
+        };
+        // (a size and a side to a thread: it is a lot of skin)
+        let bad: Vec<String> = std::thread::scope(|s| {
+            let one = &one;
+            let all: Vec<_> = [DeviceSize::Laptop, DeviceSize::Laptop16Oled].into_iter().flat_map(|size| [false, true].map(|left| s.spawn(move || {
+                [(0.55, 0.15), (0.6, 0.55), (0.95, 0.5), (0.7, 0.95)].into_iter().flat_map(|(x, y)| one(size, left, if left { 1.0 - x } else { x }, y)).collect::<Vec<_>>()
+            }))).collect();
+            all.into_iter().flat_map(|t| t.join().unwrap()).collect()
+        });
         assert!(bad.is_empty(), "{} of them\n{}", bad.len(), bad.join("\n"));
     }
 }
