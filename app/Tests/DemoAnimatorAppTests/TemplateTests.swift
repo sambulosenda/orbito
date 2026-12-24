@@ -219,6 +219,25 @@ final class TemplateTests: XCTestCase {
         XCTAssertNotNil(try? JSONEncoder().encode(XCTUnwrap(to.projectFile(savedIn: nil))))
     }
 
+    func testAPictureKeptOutOfAProjectStaysOutOfItsCodeClipsMovieToo() async throws {
+        let model = try await project(6)
+        let (secret, movie) = (try picture("private", 40, 40), folder.appendingPathComponent("drawn.mov"))
+        try FileManager.default.copyItem(at: try picture("frame", 40, 80), to: movie)
+        let clip = CodeClip(name: "Card", source: "<img src=a.png>", controls: [], width: 80, height: 160, scale: 2, images: ["a.png": secret])
+        model.codeClips[movie.lastPathComponent] = clip
+        model.extraTracks = [DeviceTrack(url: movie, duration: 2, start: 0)]
+        func paths(_ keep: Set<String>, _ current: URL? = nil) throws -> (copied: [String], kept: [String]) {
+            let c = try model.packageContents(savedIn: nil, embedOthers: true, current: current, keepOutside: keep)
+            return (c.copies.map(\.from.lastPathComponent), try ProjectFile.decode(c.json).keepOutside ?? [])
+        }
+        XCTAssertTrue(try paths([]).copied.contains("drawn.mov"))
+        let out = try paths([secret.standardizedFileURL.path])
+        XCTAssertFalse(out.copied.contains("drawn.mov") || out.copied.contains("private.png"), "\(out.copied)")
+        XCTAssertTrue(out.kept.contains(movie.standardizedFileURL.path))
+        // A movie that came in the package stays in it.
+        XCTAssertTrue(try paths([secret.standardizedFileURL.path], folder).copied.contains("drawn.mov"))
+    }
+
     func testDeletingATemplateLeavesItsPicturesToTheProjectsUsingIt() async throws {
         let from = try await project(8)
         (from.backgroundImage, from.backgroundMode) = (try picture("backdrop", 64, 64), .image)

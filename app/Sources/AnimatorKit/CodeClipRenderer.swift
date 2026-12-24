@@ -171,7 +171,8 @@ public final class CodeClipRenderer: NSObject, WKNavigationDelegate, WKScriptMes
 
     /// Whether there's a picture at `url`: a page someone sent is never handed any other file.
     private static func isPicture(_ url: URL) -> Bool {
-        guard url.isFileURL, FileManager.default.fileExists(atPath: url.path) else { return false }
+        // (What a package may take a copy of, so its owner is asked about all a clip shows.)
+        guard url.isFileURL, ProjectPackage.isEmbeddable(url) else { return false }
         if url.pathExtension.lowercased() == "svg" { return true }
         return CGImageSourceCreateWithURL(url as CFURL, nil).map { CGImageSourceGetCount($0) > 0 } ?? false
     }

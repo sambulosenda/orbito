@@ -188,6 +188,7 @@ public struct CodeClip: Codable, Equatable, Sendable, Identifiable {
             if let lo = c.min, let hi = c.max, lo >= hi { return "\(c.id) goes from \(lo) to \(hi)." }
         }
         if let bad = images.keys.first(where: { !Self.isImageName($0) }) { return "“\(bad.prefix(80))” isn't a picture's file name." }
+        if images.values.contains(where: { !$0.isFileURL }) { return "Its pictures aren't all files on this Mac." }
         return nil
     }
 
@@ -253,7 +254,9 @@ public struct CodeClip: Codable, Equatable, Sendable, Identifiable {
     /// pictures into its package, and the clip must keep its movie). Kept until the file changes,
     /// since a clip's name is asked for all the time.
     private static func digest(of url: URL) -> String {
-        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path) else { return "missing" }
+        // (Only a file is read: never a web address, a device or a pipe.)
+        guard url.isFileURL, let attrs = try? FileManager.default.attributesOfItem(atPath: url.path),
+              attrs[.type] as? FileAttributeType == .typeRegular else { return "missing" }
         let key = "\(url.path)@\((attrs[.modificationDate] as? Date)?.timeIntervalSince1970 ?? 0)/\((attrs[.size] as? NSNumber)?.int64Value ?? 0)"
         if let known = digests.withLock({ $0[key] }) { return known }
         guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return "missing" }

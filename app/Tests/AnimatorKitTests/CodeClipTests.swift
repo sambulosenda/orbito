@@ -157,6 +157,7 @@ final class CodeClipTests: XCTestCase {
             ("an absolute one", { $0.images = ["/tmp/x.png": URL(fileURLWithPath: "/tmp/x.png")] }),
             ("..", { $0.images = ["..": URL(fileURLWithPath: "/tmp/x.png")] }),
             ("the page's own", { $0.images = ["Index.html": URL(fileURLWithPath: "/tmp/x.png")] }),
+            ("a web address", { $0.images = ["a.png": URL(string: "https://example.com/etc/hosts")!] }),
             ("a control's id that climbs out", { $0.controls = [control("a/../../x")] }),
             ("two controls of one name", { $0.controls = [control("a"), control("a")] }),
             ("a slider from high to low", { $0.controls = [control("a", 5, 1)] }),
@@ -225,6 +226,27 @@ final class CodeClipTests: XCTestCase {
         do {
             _ = try await CodeClipRenderer.frames(c, at: [0])
             XCTFail("it was handed a file that isn't a picture")
+        } catch let e as CodeClipRenderer.PageError {
+            XCTAssertTrue(e.description.contains("no picture"), e.description)
+        }
+    }
+
+    /// A link would show a picture its owner isn't asked about (`ProjectPackage.isEmbeddable`).
+    @MainActor
+    func testALinkToAPictureIsntFollowed() async throws {
+        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let (real, link) = (dir.appendingPathComponent("real.svg"), dir.appendingPathComponent("link.svg"))
+        try Data("<svg xmlns='http://www.w3.org/2000/svg' width='4' height='4'/>".utf8).write(to: real)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        var c = clip("<img src=a.svg>")
+        c.images = ["a.svg": real]
+        _ = try await CodeClipRenderer.frames(c, at: [0])
+        c.images = ["a.svg": link]
+        do {
+            _ = try await CodeClipRenderer.frames(c, at: [0])
+            XCTFail("it followed the link")
         } catch let e as CodeClipRenderer.PageError {
             XCTAssertTrue(e.description.contains("no picture"), e.description)
         }

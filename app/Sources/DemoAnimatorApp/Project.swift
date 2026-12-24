@@ -74,6 +74,7 @@ extension AppModel {
     func packageContents(savedIn dir: URL?, embedOthers: Bool, current: URL? = nil,
                          lastPackaged: [String: String] = [:], keepOutside: Set<String> = []) throws -> PackageContents {
         guard var file = projectFile(savedIn: dir) else { throw ProjectError.empty }
+        let keepOutside = keepOutside.union(movies(showing: keepOutside, outside: current))
         file.keepOutside = keepOutside.isEmpty ? nil : keepOutside.sorted()
         var copies: [ProjectPackage.Copy] = []
         var packaged: [String: String] = [:]
@@ -98,6 +99,17 @@ extension AppModel {
         }
         file.packaged = packaged.isEmpty ? nil : packaged
         return PackageContents(json: try file.encoded(), copies: copies, packaged: packaged)
+    }
+
+    /// The code clips' movies that show one of `pictures` (paths): what's kept out of the package
+    /// isn't to get in as a movie of it, filmed when a control changed. One that is already in
+    /// the package `current` came with it, and stays.
+    private func movies(showing pictures: Set<String>, outside current: URL?) -> [String] {
+        guard !pictures.isEmpty else { return [] }
+        return playedURLs.filter { url in
+            codeClip(for: url)?.pictures.contains { pictures.contains($0.standardizedFileURL.path) } == true
+                && current.map { ProjectPackage.isInside(url, package: $0) } != true
+        }.map(\.standardizedFileURL.path)
     }
 
     /// Writes the project as a package at `url` outside its document (the screenshot harness).
@@ -129,11 +141,13 @@ extension AppModel {
     /// Shows a project read from its file. `url` is the project's file (nil for a draft never
     /// saved, brought back from autosave), `dir` the folder its relative paths start from, and
     /// `unsaved` that what's in `file` isn't in a file of its own yet. False when a recording it
-    /// uses couldn't be found and nobody pointed it out.
-    func present(_ file: ProjectFile, from url: URL?, savedIn dir: URL?, named name: String, unsaved: Bool = false) async -> Bool {
+    /// uses couldn't be found and nobody pointed it out. `received` is where one from another Mac
+    /// was read from, while its owner hasn't been asked about the files on this Mac it uses.
+    func present(_ file: ProjectFile, from url: URL?, savedIn dir: URL?, named name: String, unsaved: Bool = false,
+                 receivedFrom received: URL? = nil) async -> Bool {
         var file = file
         file.follow(FileAccess.regain(file.bookmarks))
-        await refilmCodeClips(&file, package: url)
+        await refilmCodeClips(&file, receivedFrom: received)
         // A recording that isn't where the project says (moved, renamed, or, in the
         // sandboxed copy, never handed over) can be pointed out, one at a time.
         var located = false
@@ -165,13 +179,13 @@ extension AppModel {
     /// it) is filmed again from its page. A project from another Mac only shows its own pictures
     /// that way: one naming a picture on this Mac would put it in a movie, and the movie in the
     /// project, before its owner has been asked (see `ProjectDocument.askAboutCopying`).
-    private func refilmCodeClips(_ file: inout ProjectFile, package: URL?) async {
+    private func refilmCodeClips(_ file: inout ProjectFile, receivedFrom received: URL?) async {
         var moved: [String: URL] = [:]
         for clip in file.codeClips ?? [] {
             register(clip)
             let named = file.files.filter { $0.lastPathComponent == clip.fileName }
             guard !named.isEmpty, !named.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) else { continue }
-            if let package, ProjectPackage.isQuarantined(package), !clip.pictures.allSatisfy({ ProjectPackage.isInside($0, package: package) }) {
+            if let received, !clip.pictures.allSatisfy({ ProjectPackage.isInside($0, package: received) }) {
                 documentLog.error("not filming \(clip.name, privacy: .public) again: it names pictures outside its project")
                 continue
             }

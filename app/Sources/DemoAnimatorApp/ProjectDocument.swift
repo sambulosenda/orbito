@@ -101,7 +101,7 @@ final class ProjectDocument: NSDocument {
                 receivedFrom = source
             }
             Task { @MainActor in
-                if await !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved) {
+                if await !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved, receivedFrom: receivedFrom) {
                     openFailed()
                 }
             }
