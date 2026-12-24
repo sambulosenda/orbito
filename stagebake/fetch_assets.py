@@ -1,5 +1,5 @@
 """Downloads the CC0 Poly Haven assets the baked stages use into stagebake/assets/ (not committed)."""
-import json, os, urllib.request
+import json, os, urllib.parse, urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 OUT = os.path.join(HERE, "assets")
@@ -13,6 +13,13 @@ TEXTURES = ["black_walnut_veneer_02", "walnut_veneer_02", "smoked_walnut_veneer"
 RES = "2k"
 
 def get(url, dest):
+    # Paths and links come from the site's listing: nothing outside assets/, and from its own host.
+    root = os.path.realpath(OUT)
+    if os.path.commonpath([os.path.realpath(dest), root]) != root:
+        raise ValueError(f"outside the assets folder: {dest}")
+    link = urllib.parse.urlparse(url)
+    if link.scheme != "https" or not (link.hostname or "").endswith(".polyhaven.org"):
+        raise ValueError(f"not a Poly Haven download: {url}")
     if os.path.exists(dest):
         return
     os.makedirs(os.path.dirname(dest), exist_ok=True)
