@@ -269,6 +269,20 @@ final class TemplateTests: XCTestCase {
         EventTrack.setSpan(try bar(), start: 5, end: 5 + long * 12, model: model, preview: model.preview)
         XCTAssertEqual(model.typing[0].rate, rate)
         XCTAssertEqual(model.typing[0].start, 5, accuracy: 1e-6)
+        // A cut through it: still one bar as long as its typing, to move and to draw out.
+        model.typing[0] = TypedText(text: "Hello there", start: 2)
+        model.typing[0].id = id
+        var cut = EditList(duration: 20)
+        cut.cut(from: 2.5, to: 4)
+        model.edits = cut
+        XCTAssertEqual(try bar().end - bar().start, long, accuracy: 1e-6)
+        XCTAssertTrue(try bar().movable)
+        EventTrack.setSpan(try bar(), start: 2, end: 2 + long * 1.8, model: model, preview: model.preview)
+        XCTAssertEqual(try bar().start, 2, accuracy: 1e-6)
+        XCTAssertEqual(try bar().end, 2 + long * 1.8, accuracy: 1e-3)
+        EventTrack.setSpan(try bar(), start: 6, end: 6 + long * 1.8, model: model, preview: model.preview)
+        XCTAssertEqual(model.typing[0].start, 7.5, accuracy: 1e-6, "the recording's second, past the cut")
+        model.edits = nil
         // What was typed in a recording stays where it was.
         model.typing.append(TypedText(recorded: [Keystroke(t: 12, keys: "⌘K")]))
         let recorded = try XCTUnwrap(EventTrack.events(model, preview: model.preview).last { $0.kind == .typing })

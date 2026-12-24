@@ -51,6 +51,31 @@ final class TypingTests: XCTestCase {
         XCTAssertEqual(Typing.keys([typed], edits: nil).count, 3)
     }
 
+    /// Written text starts where its moment of the recording plays, and is then typed to its end.
+    func testACutLeavesWrittenTextWhole() {
+        let typed = TypedText(text: "Hello there", start: 1.45)
+        func told(_ edits: EditList) -> [TypedKey] { Typing.keys([typed], edits: edits) }
+        func assertWhole(_ keys: [TypedKey], from start: Double, _ why: String, line: UInt = #line) {
+            XCTAssertEqual(keys.map(\.key).joined(), "Hello there", why, line: line)
+            for (k, p) in zip(keys, typed.presses) { XCTAssertEqual(k.t - start, p.t - typed.start, accuracy: 1e-6, why, line: line) }
+        }
+        var edits = EditList(duration: 10)
+        edits.cut(from: 2, to: 3.6)
+        assertWhole(told(edits), from: 1.45, "a pause cut in the middle of it")
+        edits = EditList(duration: 10)
+        edits.cut(from: 0.5, to: 1)
+        assertWhole(told(edits), from: 0.95, "a cut before it")
+        edits = EditList(duration: 10)
+        edits.cut(from: 1, to: 2)
+        assertWhole(told(edits), from: 1, "its start cut: from where the recording goes on")
+        edits = EditList(duration: 10)
+        edits.segments[0].speed = 2
+        assertWhole(told(edits), from: 0.725, "a faster clip doesn't type faster")
+        edits = EditList(duration: 10)
+        edits.cut(from: 1, to: 6)
+        XCTAssertTrue(told(edits).isEmpty, "all of its footage is gone, and it with it")
+    }
+
     func testTypingAndTouchingTheScreenAreSaved() throws {
         let typed = [TypedText(text: "Hi\n", start: 1.5), TypedText(recorded: [Keystroke(t: 2, keys: "⌘S"), Keystroke(t: 4, keys: "", until: 5.5)])]
         XCTAssertEqual(try JSONDecoder().decode([TypedText].self, from: JSONEncoder().encode(typed)), typed)

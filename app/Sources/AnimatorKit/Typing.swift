@@ -4,7 +4,7 @@ import Foundation
 /// Something the hands type on a laptop's keyboard (`Style.hand` on a 3D laptop): written text,
 /// from `start` at `rate` keys a second; or along with a Mac recording: its shortcuts when they were
 /// pressed, and keys of our own for as long as something was typed. Times are recording seconds,
-/// like touches.
+/// like touches; written text only starts at its one, and is typed on from there whatever is cut.
 public struct TypedText: Identifiable, Equatable, Sendable, Codable {
     public var id = UUID()
     public var text: String
@@ -68,12 +68,21 @@ public struct TypedText: Identifiable, Equatable, Sendable, Codable {
     /// How long after the last key its bar on the timeline goes on for.
     public static let settle = 0.3
 
-    /// Puts its bar at `from`...`to` (recording seconds): moved there or, `resized`, typed at the
-    /// speed that fills it. Past the fastest and slowest it stays as it is.
-    public mutating func span(from: Double, to: Double, resized: Bool) {
+    /// When written text starts on the edited timeline: where its moment plays or, with that cut,
+    /// where the recording goes on after it. Nil with all of the footage it was typed over gone.
+    public func editedStart(_ edits: EditList?) -> Double? {
+        guard let edits else { return start }
+        if let at = edits.editedTime(ofSource: start) { return at }
+        let next = edits.segments.filter { !$0.freeze && $0.sourceStart > start }.map(\.sourceStart).min()
+        return next.flatMap { $0 < end ? edits.editedTime(ofSource: $0) : nil }
+    }
+
+    /// Puts its bar at `from` (recording seconds): moved there or, `resized`, typed at the speed
+    /// that fills `length` (seconds of the video). Past the fastest and slowest it stays as it is.
+    public mutating func span(from: Double, length: Double, resized: Bool) {
         guard recorded == nil else { return }
         if resized {
-            let now = end - start, wanted = to - from - Self.settle
+            let now = end - start, wanted = length - Self.settle
             guard now > 0, wanted > 0 else { return }
             let faster = rate * now / wanted
             guard Self.rates.contains(faster) else { return }
@@ -84,11 +93,16 @@ public struct TypedText: Identifiable, Equatable, Sendable, Codable {
 }
 
 public enum Typing {
-    /// Every press on the edited timeline, for the renderer: one in a part that's cut is gone.
+    /// Every press on the edited timeline, for the renderer. A recording's in a part that's cut is
+    /// gone; written text is typed whole, as fast as it's set to.
     public static func keys(_ typed: [TypedText], edits: EditList?) -> [TypedKey] {
-        typed.flatMap(\.presses).compactMap { k in
-            guard let edits else { return k }
-            return edits.editedTime(ofSource: k.t).map { TypedKey(t: $0, key: k.key, held: k.held) }
+        guard let edits else { return typed.flatMap(\.presses).sorted { $0.t < $1.t } }
+        return typed.flatMap { typed -> [TypedKey] in
+            let at = typed.recorded == nil ? typed.editedStart(edits) : nil
+            return typed.presses.compactMap { k in
+                let t = typed.recorded == nil ? at.map { $0 + k.t - typed.start } : edits.editedTime(ofSource: k.t)
+                return t.map { TypedKey(t: $0, key: k.key, held: k.held) }
+            }
         }.sorted { $0.t < $1.t }
     }
 

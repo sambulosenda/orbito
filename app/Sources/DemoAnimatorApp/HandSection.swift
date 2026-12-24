@@ -82,7 +82,7 @@ private struct TypingRow: View {
                     .textFieldStyle(.roundedBorder)
                     .lineLimit(1...4)
                 InspectorPair {
-                    ValueSlider("Starts", value: Binding(get: { Float(edits?.editedTime(ofSource: typed.start) ?? typed.start) },
+                    ValueSlider("Starts", value: Binding(get: { Float(typed.editedStart(edits) ?? typed.start) },
                                                          set: { v in change(typed.id) { $0.start = edits?.sourceTime(at: Double(v)) ?? Double(v) } }),
                                 in: 0...length, format: .seconds)
                     ValueSlider("Speed", value: Binding(get: { Float(typed.rate / TypedText.defaultRate) },

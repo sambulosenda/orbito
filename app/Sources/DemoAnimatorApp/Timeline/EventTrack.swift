@@ -204,21 +204,14 @@ struct EventTrack: View {
         }
     }
 
-    /// A bar for each text the hands type. What was typed in a recording stays where it was, and
-    /// one a cut goes through can't be dragged.
+    /// A bar for each text the hands type. What was typed in a recording stays where it was.
     static func typingBars(_ typing: [TypedText], edits: EditList?, duration: Double) -> [TimelineEvent] {
         typing.compactMap { typed in
             let keys = Typing.keys([typed], edits: edits)
             guard let first = keys.first?.t, let last = keys.last?.t, first < duration else { return nil }
-            let from = typed.start, to = typed.end + TypedText.settle
-            let a = edits.map { $0.editedTime(ofSource: from) } ?? from, b = edits.map { $0.editedTime(ofSource: to) } ?? to
-            let whole = typed.recorded == nil && keys.count == typed.text.count
             let words = typed.text.split(whereSeparator: \.isNewline).first.map(String.init) ?? "Typing"
-            guard whole, let a, let b, b > a, b <= duration else {
-                return TimelineEvent(id: "y\(typed.id.uuidString)", kind: .typing, modelID: typed.id, start: first,
-                                     end: min(duration, last + TypedText.settle), label: words, movable: whole && a != nil)
-            }
-            return TimelineEvent(id: "y\(typed.id.uuidString)", kind: .typing, modelID: typed.id, start: a, end: b, label: words)
+            return TimelineEvent(id: "y\(typed.id.uuidString)", kind: .typing, modelID: typed.id, start: first,
+                                 end: min(duration, last + TypedText.settle), label: words, movable: typed.recorded == nil)
         }
     }
 
@@ -562,10 +555,9 @@ struct EventTrack: View {
             model.hands[i].end = b
         case .typing:
             guard let i = model.typing.firstIndex(where: { $0.id == e.modelID }) else { return }
-            // In recording time, as the hand's. Drawn out or pushed in, it is typed slower or faster.
+            // Its start in recording time, as the hand's. Drawn out or pushed in, it is typed slower or faster.
             let a = model.edits?.sourceTime(at: s) ?? s
-            let b = model.edits?.sourceTime(at: en) ?? en
-            model.typing[i].span(from: a, to: b, resized: abs((en - s) - (e.end - e.start)) > 0.02)
+            model.typing[i].span(from: a, length: en - s, resized: abs((en - s) - (e.end - e.start)) > 0.02)
         case .blur:
             guard let i = model.censors.firstIndex(where: { $0.id == e.modelID }) else { return }
             // Censors are kept in recording time; the bar is in edited time.
