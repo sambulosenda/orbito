@@ -86,6 +86,9 @@ final class AppModel {
     /// The style before the last template and as it left it (see `styleBeforeTemplate`).
     @ObservationIgnored var lastTemplate: (before: Style, after: Style)?
     @ObservationIgnored var lookPoster: CGImage?
+    /// Drawing the desks among the templates, and among the stage tiles.
+    @ObservationIgnored var deskTemplatesTask: Task<Void, Never>?
+    @ObservationIgnored var stageImagesTask: Task<Void, Never>?
     /// The device under each studio light, for the Scene tab's tiles (see `refreshStudioImages`).
     var studioImages: [Studio: CGImage] = [:]
     @ObservationIgnored var studioImagesKey: String?
@@ -876,6 +879,8 @@ final class AppModel {
         captionTask?.cancel()
         directedSummaryTask?.cancel()
         shapeFitTask?.cancel()
+        deskTemplatesTask?.cancel()
+        stageImagesTask?.cancel()
         preview.pause()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil

@@ -10,7 +10,11 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
+/// Up to this many pixels tall, a picture gets a room's smallest atlases.
+pub const SMALL: u32 = 540;
+
 /// A baked room ready to hand to [`crate::Engine::set_baked_stage`].
+#[derive(Clone)]
 pub struct BakedStage {
     pub mesh: Mesh,
     /// Width and height of every atlas layer, in pixels.
@@ -83,7 +87,7 @@ const ROOM_COLOUR: f32 = 0.45;
 pub fn load(room: &Path, height: u32) -> Result<BakedStage, String> {
     let bytes = std::fs::read(room.join("stage.bin")).map_err(|e| format!("stage.bin: {e}"))?;
     let (mesh, count, desk) = parse_mesh(&bytes)?;
-    let largest = if height <= 540 { 1024 } else if height <= 1200 { 2048 } else { u32::MAX };
+    let largest = if height <= SMALL { 1024 } else if height <= 1200 { 2048 } else { u32::MAX };
     let layer = |i: u32| -> Result<(u32, Vec<u8>), String> {
         let name = format!("atlas_{i}");
         let (w, h, step, px) = picture(&picture_path(room, &name).ok_or_else(|| format!("no {name}"))?)?;

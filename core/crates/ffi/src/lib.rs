@@ -2465,14 +2465,37 @@ pub fn set_stage_pack_folder(path: String) {
     *STAGE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
 }
 
+/// The rooms read for small pictures (thumbnails, drawn a stage after another whenever a project
+/// opens), newest last: about 25 MB each, as many as there are stages.
+static SMALL_ROOMS: Mutex<Vec<(std::path::PathBuf, engine::baked::BakedStage)>> = Mutex::new(Vec::new());
+const SMALL_ROOMS_KEPT: usize = 6;
+
 /// Reads a baked room from the stage folder. Each renderer keeps its own copy on the GPU, so
-/// nothing is held here.
+/// only the small ones are held here.
 fn baked_stage(name: &str, height: u32) -> Option<engine::baked::BakedStage> {
     let room = STAGE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?.join(name);
     if !room.join("stage.bin").is_file() {
         return None;
     }
-    engine::baked::load(&room, height).map_err(|e| eprintln!("[baked-stage] {name}: {e}")).ok()
+    let small = height <= engine::baked::SMALL;
+    let kept = || SMALL_ROOMS.lock().unwrap_or_else(|e| e.into_inner());
+    if small {
+        let mut kept = kept();
+        if let Some(i) = kept.iter().position(|(p, _)| *p == room) {
+            let hit = kept.remove(i);
+            kept.push(hit.clone());
+            return Some(hit.1);
+        }
+    }
+    let read = engine::baked::load(&room, height).map_err(|e| eprintln!("[baked-stage] {name}: {e}")).ok()?;
+    if small {
+        let mut kept = kept();
+        kept.retain(|(p, _)| *p != room);
+        kept.push((room, read.clone()));
+        let over = kept.len().saturating_sub(SMALL_ROOMS_KEPT);
+        kept.drain(..over);
+    }
+    Some(read)
 }
 
 static DEVICE_FOLDER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);

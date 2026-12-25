@@ -219,6 +219,22 @@ final class TemplateTests: XCTestCase {
         XCTAssertNotNil(try? JSONEncoder().encode(XCTUnwrap(to.projectFile(savedIn: nil))))
     }
 
+    func testTheDesksAmongTheTemplatesAreDrawnWithoutHoldingUpTheWindow() async throws {
+        let model = try await project(6)
+        model.deskTemplatesTask?.cancel()
+        model.templateImages = [:]
+        model.renderLooks()
+        let waiting = Template.all.filter { model.templateImages[$0.id] == nil }
+        XCTAssertGreaterThan(waiting.count, 3, "the desks come after")
+        XCTAssertLessThan(waiting.count, Template.all.count, "and the rest are there at once")
+        await model.deskTemplatesTask?.value
+        XCTAssertEqual(Set(model.templateImages.keys), Set(Template.all.map(\.id)))
+        // Drawn again, they keep their pictures until the new ones are there.
+        model.renderLooks()
+        XCTAssertEqual(model.templateImages.count, Template.all.count)
+        model.deskTemplatesTask?.cancel()
+    }
+
     func testAPictureKeptOutOfAProjectStaysOutOfItsCodeClipsMovieToo() async throws {
         let model = try await project(6)
         let (secret, movie) = (try picture("private", 40, 40), folder.appendingPathComponent("drawn.mov"))

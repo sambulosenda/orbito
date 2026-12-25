@@ -492,6 +492,7 @@ extension AppModel {
         var stills: [String: CGImage] = [:]
         let wide = ThumbnailRenderer(width: 352, height: 198)
         let tall = ThumbnailRenderer(width: 112, height: 198)
+        var desks: [(id: String, tall: Bool, palette: [Rgb], style: Style)] = []
         for template in Template.all {
             // At the shape the template is made for (a wide frame, unless it sets one).
             let shape = template.aspect ?? .landscape
@@ -509,10 +510,27 @@ extension AppModel {
                 s.cameraDistance = cam.distance
                 s.cameraPanY = template.still == nil ? 0.075 : 0
             }
-            r.configure(poster: preview.poster, palette: colors.map { [$0.0, $0.1] } ?? preview.palette, style: s)
+            let palette = colors.map { [$0.0, $0.1] } ?? preview.palette
+            if s.stage != .none {
+                desks.append((template.id, shape != .landscape, palette, s))
+                stills[template.id] = templateImages[template.id]
+                continue
+            }
+            r.configure(poster: preview.poster, palette: palette, style: s)
             stills[template.id] = r.image(.static, at: 1, cached: false)
         }
         templateImages = stills
+        // The desks follow one by one: each reads its room, which would hold up the window.
+        let poster = preview.poster
+        deskTemplatesTask?.cancel()
+        deskTemplatesTask = Task { [weak self] in
+            for d in desks {
+                let r = d.tall ? tall : wide
+                await r.configureAside(poster: poster, palette: d.palette, style: d.style)
+                guard !Task.isCancelled, let self else { return }
+                self.templateImages[d.id] = r.image(.static, at: 1, cached: false)
+            }
+        }
     }
 
     /// What the studio tiles show depends on: the device's finish and the recording's picture.
@@ -577,16 +595,19 @@ extension AppModel {
         s.cameraDistance = 1.08
         s.lensBlur = 0.22
         let ground = [Rgb(r: 0.16, g: 0.16, b: 0.18), Rgb(r: 0.05, g: 0.05, b: 0.06)]
-        var images: [Stage: CGImage] = [:]
-        for stage in Stage.allCases where stage != .none {
-            s.stage = stage
-            s.studio = stage == .oak ? .bright : (stage == .obsidian || stage == .midnight) ? .rim : .soft
-            s.reflection = (stage == .obsidian || stage == .midnight) ? 0.24 : stage == .concrete ? 0.12 : 0
-            s.bloom = (stage == .obsidian || stage == .midnight || stage == .loft) ? 0.26 : stage == .walnut ? 0.22 : 0.16
-            renderer.configure(poster: preview.poster, palette: ground, style: s)
-            images[stage] = renderer.image(.static, at: 1, cached: false)
+        let poster = preview.poster
+        stageImagesTask?.cancel()
+        stageImagesTask = Task { [weak self] in
+            for stage in Stage.allCases where stage != .none {
+                s.stage = stage
+                s.studio = stage == .oak ? .bright : (stage == .obsidian || stage == .midnight) ? .rim : .soft
+                s.reflection = (stage == .obsidian || stage == .midnight) ? 0.24 : stage == .concrete ? 0.12 : 0
+                s.bloom = (stage == .obsidian || stage == .midnight || stage == .loft) ? 0.26 : stage == .walnut ? 0.22 : 0.16
+                await renderer.configureAside(poster: poster, palette: ground, style: s)
+                guard !Task.isCancelled, let self else { return }
+                self.stageImages[stage] = renderer.image(.static, at: 1, cached: false)
+            }
         }
-        stageImages = images
     }
 
     func pushTitles() { preview.setTitles(liveTitles, cards: cards) }
