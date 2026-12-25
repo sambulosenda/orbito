@@ -15,8 +15,8 @@ let guideSections: [(title: String, body: String)] = [
 
     Two parts follow. Sections 1-11 are how to make a video that's worth watching: the brief, the
     steps, a recipe for each destination, openings that hook, the craft, and how to fix what the
-    review finds, ending on a worked example. Sections 12-18 are how Bezelcut works and how its
-    tools count. Read 1-4 before anything else, and 11 to see it done.
+    review finds, ending on a worked example. Sections 12-20 are how Bezelcut works and how its
+    tools count (16: code clips, for a video with no recording). Read 1-4 before anything else, and 11 to see it done.
     """),
     ("The brief", """
     Before you build, know these. Ask the user what you can't work out; otherwise decide and say
@@ -70,6 +70,8 @@ let guideSections: [(title: String, body: String)] = [
        slow to watch). Set the app up first (the screen to start on, anything long already typed):
        `gesture` works before a take too. Give each result a beat on screen before the next
        touch. An iPhone Duo folds with `record` op pose, before a take or during it.
+       **No app to record at all** (a made-up app, screens not built yet, a watch or a Mac you
+       can't film)? Draw the screens with `code_clip` (section 16, Code clips).
     2. **Direct.** Pitch yourself two or three concepts (a fast tour, one feature in depth, a
        before and after) and keep the strongest; the map's first moments are the hero shots,
        and its screens' words are the raw material for the headline (say what the user gets,
@@ -445,18 +447,19 @@ let guideSections: [(title: String, body: String)] = [
     - **Epic Concrete:** raw architectural concrete 3D desk with a Studio Display (for wide/Mac
       recordings; adaptive for phones/tablets), optical lens blur, subtle film grain, and a
       multi-shot cinematic camera sequence.
-    - **Warm Desk:** oiled dark walnut 3D desk with a charcoal felt desk mat, warm studio light,
-      subtle screen glow, and a sweeping multi-shot camera glide.
+    - **Warm Desk:** oiled dark walnut 3D desk with a MacBook Pro (for wide/Mac recordings), a
+      charcoal felt desk mat, warm studio light, and a sweeping multi-shot camera glide.
     - **Daylight Desk:** pale Scandinavian oak 3D desk against a bright daylight plaster wall with
       a clean multi-shot push-in.
     - **Obsidian Desk:** honed dark Nero Marquina slate 3D desk with a stitched black leather mat,
       glowing architectural lamp, rim lighting, reflection and bloom, and keynote camera sweeps.
-    - **Golden Loft:** sun-drenched golden-hour creative loft with smoked oak desk, Venetian blind
+    - **Golden Loft:** a MacBook Pro in a golden-hour creative loft with smoked oak desk, Venetian blind
       sunset light, brushed brass lamp, terracotta botanical planter, and editorial camera cuts.
     - **Midnight Studio:** pro creator dark studio desk with acoustic slats, dual amber/indigo wall
       bias wash, glowing tungsten lamp, monitor lightbar, and dramatic launch cuts.
-    - **Ecosystem Desk:** paired multi-device hero desk placing a Studio Display or MacBook alongside
-      a companion iPhone docked on its own MagSafe stand, with editorial cuts between both screens.
+    - **Ecosystem Desk:** a MacBook Pro beside a companion iPhone docked on its own MagSafe stand,
+      with editorial cuts between both screens. (With two devices every desk does this: the second
+      stands on the desk at its real size and gets its own close-up.)
       Any desk stage also accepts `stage_mood` (`auto`, `daylight`, `golden-hour`, `night`) and
       individual prop toggles (`stage_peripherals`, `stage_lamp`, `stage_plant`, `stage_wall_art`).
 
@@ -648,6 +651,77 @@ let guideSections: [(title: String, body: String)] = [
     - **move** gives any device a move of its own (no id: Device 1): it eases to a turn, a shift or
       a zoom over `duration` and holds it. One or two per device; they read as deliberate.
     - **list** shows each device: place, style, clips with their parts, moves.
+    """),
+    ("Code clips", """
+    A code clip is a screen Bezelcut draws from a web page you write, filmed at a device's screen
+    size and played like a recording: on Device 1, on a device of its own, or after another clip
+    on the same device. Use them when there's nothing to record: an app that's only an idea, a
+    screen not built yet, the watch or Mac version. Everything else (devices, camera, titles,
+    music, review) works on them as on a recording.
+
+    **Make one.** `code_clip` op create: `name`, `source` (a whole HTML document; CSS and JS
+    inline; no network), `controls`, `size`, `duration`, `place`. With no project, place
+    new_project opens a window playing it as Device 1. Look at the filmstrip it returns every
+    time; fix with op edit (exact find/replace) rather than sending the page again; op update
+    changes `values`, the name, length or size. A page error comes back with its line, and
+    nothing changes.
+
+    **Sizes** (CSS pixels you lay out in; the movie is 2-3.75x that): iphone 402×874,
+    iphone-pro-max 440×956, iphone-duo 669×951 (the foldable opened), iphone-duo-cover 466×678,
+    watch 208×248, watch-ultra 211×257, laptop 1512×982 (the whole Mac screen, menu bar
+    included), mac-window 1200×800 (a window floating as itself), pixel-10-pro 427×952,
+    galaxy-s26-ultra 384×832. Bezelcut puts it on that device, as it would a recording that size.
+
+    **Time.** The page runs on the clip's clock, frame by frame: CSS animations and
+    transitions, `animation-delay`, Web Animations, `setTimeout`, `setInterval` and
+    `requestAnimationFrame` all keep its time, so time things with them as you would on the web.
+    Or define `function render(t, controls)`: called every frame with the clip's seconds, for
+    anything worked out from time (`bezelcut.ease(from, to, t)` is 0 before `from`, 1 after `to`,
+    eased between). `bezelcut.duration` is the clip's length. The clock starts at 9:41 on
+    9 September.
+
+    **Controls** are what anyone would change about the clip later, in Bezelcut's inspector or by
+    asking an agent: its words (a title, a name), its colours (the accent), a number (a count, a
+    speed), a choice. At least one. The page reads each as `bezelcut.controls.<id>`, as CSS
+    `var(--<id>)` (a colour as itself; words as a quoted string, for `content:`), and any element
+    with `data-control="<id>"` shows its words (or, an `<img>`, its picture). Keep the defaults
+    what you mean: the clip films with them.
+
+    **Make it look like a real app on a real device.**
+    - The device draws its own frame, island and rounded corners: don't. Fill the whole screen.
+    - iPhone: a status bar at the top (54 px: 9:41 left, signal, wifi and battery right) and
+      nothing in the island's place (top centre, 126×37 px, 11 px down); the home indicator at
+      the bottom (a 134×5 px bar 8 px from the bottom), content clear of the bottom 34 px.
+      Corners are round (about 55 px): nothing in them.
+    - Type: `font-family: -apple-system, system-ui` (SF), sizes as iOS uses them: 34 px bold
+      large titles, 17 px body, 13 px captions; on a watch 15-17 px, on a Mac 13 px.
+    - Real-feeling content: names, times, numbers, a tab bar or toolbar where the app would
+      have one. Pictures by `images`, or drawn: gradients, SVG, blurred shapes make good album
+      art, maps and photos.
+    - One look across all the clips of a video: the same accent, type and corner radius on
+      every device.
+    - Laptop: draw the macOS menu bar (24 px, the app's name bold) and the app's window; keep
+      the top centre (about 200×32 px) clear for the notch.
+
+    **Motion is the point.** A screen that doesn't move reads as a screenshot (the result warns
+    of still stretches). In 4-8 s give it one clear moment: a list settling in item by item
+    (60-90 ms apart), a progress or a waveform moving, a number counting up, a button pressed
+    (scale 0.96 and back) and the screen it opens sliding in (300-400 ms, ease-out), a card
+    expanding. Start moving in the first half second; hold the result a beat at the end.
+    Ease everything (cubic-bezier(.2,.8,.2,1)); nothing linear but progress.
+
+    **A video with no recording,** several devices: each scene its own clip and device.
+    1. The opening clip with place new_project (Device 1). For a scene with other devices,
+       `code_clip` create place new_device with `start` (when it appears); `edit_devices` set
+       places it (`duration`: how long it shows) and turns it; layout fan or sideBySide for
+       several at once.
+    2. Device 1 can step out after its scene: `edit_devices` op set with no id and
+       `visible_until` (seconds).
+       A foldable opening: Device 1 an iphone-duo clip, a second clip (size iphone-duo-cover,
+       place cover) for its cover screen, and `edit_timeline` folds: closed at 0, open later.
+       A laptop that's another device opens its lid as it appears (Realistic look).
+    3. Titles (`edit_title`), a word behind the device (layer back), camera moves, music and an
+       end card as for any video; then review_project, render_contact_sheet, and look again.
     """),
     ("The timeline", """
     `edit_timeline` cuts the recording. Titles, camera moves and sounds follow the footage they're

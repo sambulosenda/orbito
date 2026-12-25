@@ -303,6 +303,9 @@ mod multi_device_tests {
             face_cam: None,
             motion_start: None,
         }]);
+        // The shadow on the floor is under what the two of them stand on.
+        let floor = engine.group_floor().expect("a pair has a floor of its own");
+        assert!((engine.shadow_planes().1 - (floor - FLOOR_GAP - 0.12)).abs() < 1e-5);
         let p0 = engine.frame_point(1.0, 0.5, 0.5).expect("primary center");
         let p1 = engine.extra_frame_point(0, 1.0, 0.5, 0.5).expect("extra center");
         assert!(p0[0] < 0.45 && p1[0] > 0.55, "expected side-by-side centers, got {p0:?} and {p1:?}");
@@ -958,5 +961,184 @@ mod focus_tests {
         let bot = (80 * 200 + 100) * 4;
         assert!(rgba[top + 1] > 170 && rgba[top] < 60, "top shows green chrome bar: {:?}", &rgba[top..top + 4]);
         assert!(rgba[bot] > 170 && rgba[bot + 1] < 60, "bottom shows inset red video: {:?}", &rgba[bot..bot + 4]);
+    }
+
+    #[test]
+    fn a_rooms_far_off_copies_keep_its_light() {
+        let checks: Vec<u8> = (0..16).flat_map(|i| if (i + i / 4) % 2 == 0 { [255, 255, 255, 0] } else { [0, 0, 0, 200] }).collect();
+        let last = |light| mip_chain(4, 4, &checks, light).pop().unwrap().2;
+        // Half as much light is 186 of 255, not 128; how much is in shadow is a plain average.
+        assert!(last(true)[0].abs_diff(186) <= 1 && last(true)[3] == 100, "{:?}", last(true));
+        assert_eq!(last(false), [128, 128, 128, 100]);
+        for c in [0u8, 1, 7, 40, 128, 200, 255] {
+            assert!(mip_chain(4, 4, &[c; 64], true).pop().unwrap().2[0].abs_diff(c) <= 1 || c < 8, "{c}");
+        }
+    }
+
+    #[test]
+    fn a_baked_room_is_seen_through_its_walls_from_outside() {
+        // One wall, six metres wide, `z` metres from the laptop, facing it or the camera.
+        let shot = |layer: f32, z: f32, facing: f32, real: bool| {
+            let point = |x: f32, y: f32| mesh::Vertex { pos: [x, y, z], normal: [0.0, 0.0, facing], material: layer, ..bytemuck::Zeroable::zeroed() };
+            let room = baked::BakedStage {
+                mesh: mesh::Mesh { vertices: vec![point(-3.0, -3.0), point(3.0, -3.0), point(3.0, 3.0), point(-3.0, 3.0)], indices: if facing > 0.0 { vec![0, 1, 2, 0, 2, 3] } else { vec![0, 2, 1, 0, 3, 2] } },
+                size: 4,
+                layers: vec![[250, 240, 230, 255].repeat(16); 5],
+                env: None,
+                desk: Some(baked::Desk { stand_from: 6, keys_from: 6, light: glam::Vec3::Y, light_size: 0.1 }),
+            };
+            let mut cfg = EngineConfig::new(320, 180, 1.6);
+            cfg.preset = Preset::Static;
+            cfg.msaa = 1;
+            cfg.background = Background::Solid;
+            (cfg.bg_top, cfg.bg_bottom) = ([0.0; 3], [0.0; 3]);
+            cfg.style.stage = stage::Stage::Walnut;
+            cfg.style.device_size = mesh::DeviceSize::Laptop;
+            cfg.style.device_scale = 0.4;
+            cfg.style.real_shadows = real;
+            let mut engine = Engine::new(cfg).ok()?;
+            engine.set_baked_stage(Some(room));
+            let black = engine.texture_from_rgba(8, 5, &[0, 0, 0, 255].repeat(8 * 5)).create_view(&Default::default());
+            let px = engine.render_to_rgba(1.0, &black);
+            Some([(90 * 320 + 160) * 4, (12 * 320 + 12) * 4].map(|i| [px[i], px[i + 1], px[i + 2]]))
+        };
+        // Between the two, seen from behind: a wall is not there, a leaf is.
+        let Some(wall) = shot(4.0, 0.5, -1.0, false) else { return };
+        let leaf = shot(3.0, 0.5, -1.0, false).unwrap();
+        assert!(leaf[0][0] > 150, "the sheet is between the camera and the laptop: {leaf:?}");
+        assert!(wall[0][0] < 90 && wall[1][0] < 90, "{wall:?}");
+        assert!(shot(4.0, 0.5, -1.0, true).unwrap()[1][0] < 90);
+        // Behind the laptop it shows, and real shadows alone change nothing of it.
+        let (plain, real) = (shot(2.0, -0.4, 1.0, false).unwrap(), shot(2.0, -0.4, 1.0, true).unwrap());
+        assert!(plain[1][0] > 200, "{plain:?}");
+        assert!(plain[1].iter().zip(real[1]).all(|(a, b)| a.abs_diff(b) <= 1), "{plain:?} {real:?}");
+    }
+
+    #[test]
+    fn a_room_that_comes_late_takes_the_drawn_desks_place() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };
+        let room = move || baked::BakedStage {
+            mesh: mesh::Mesh { vertices: vec![point(0.0), point(0.5), point(1.0)], indices: vec![0, 1, 2] },
+            size: 4,
+            layers: vec![vec![200; 4 * 4 * 4]],
+            env: Some(envmap::studio(envmap::Studio::Soft)),
+            desk: None,
+        };
+        let mut cfg = EngineConfig::new(64, 64, 0.46);
+        cfg.msaa = 1;
+        cfg.style.stage = stage::Stage::Oak;
+        cfg.style.stage_prop_mask = stage::PROP_ALL;
+        cfg.style.device_size = mesh::DeviceSize::Pro;
+        let Ok(mut engine) = Engine::new(cfg.clone()) else { return };
+        let here = std::sync::Arc::new(AtomicBool::new(false));
+        let look = here.clone();
+        engine.set_baked_source(Some(std::sync::Arc::new(move |_: &str, _| look.load(Ordering::Relaxed).then(&room))));
+        assert_eq!(engine.missing_room(), Some("oak-phone"));
+        engine.refresh_room();
+        assert!(engine.baked.is_none());
+        here.store(true, Ordering::Relaxed);
+        engine.refresh_room();
+        assert!(engine.baked.is_some() && engine.missing_room().is_none());
+        // A project that keeps the drawn desk has no room and misses none.
+        cfg.style.stage_room = false;
+        engine.set_style(cfg.style.clone());
+        assert!(engine.baked.is_none() && engine.missing_room().is_none());
+        // One that brought its own light takes it away with it, whichever way it goes.
+        cfg.style.stage_room = true;
+        engine.set_style(cfg.style);
+        assert!(engine.baked.is_some() && engine.baked_env);
+        engine.set_baked_source(None);
+        assert!(engine.baked.is_none() && !engine.baked_env);
+    }
+
+    #[test]
+    fn a_baked_desk_follows_the_devices_on_it() {
+        // A room of one triangle, a metre wide, a stand of one and a keyboard of one.
+        let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };
+        let room = move || baked::BakedStage {
+            mesh: mesh::Mesh { vertices: vec![point(0.0), point(0.5), point(1.0), point(0.0), point(0.1), point(0.2)], indices: vec![0, 1, 2, 3, 4, 5, 3, 4, 5] },
+            size: 4,
+            layers: vec![vec![200; 4 * 4 * 4]],
+            env: None,
+            desk: Some(baked::Desk { stand_from: 3, keys_from: 6, light: glam::Vec3::Y, light_size: 0.1 }),
+        };
+        let mut cfg = EngineConfig::new(320, 180, 1.6);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        cfg.style.stage = stage::Stage::Walnut;
+        cfg.style.stage_props = true;
+        cfg.style.stage_prop_mask = stage::PROP_ALL;
+        cfg.style.device_size = mesh::DeviceSize::Laptop;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        engine.set_baked_source(Some(std::sync::Arc::new(move |name: &str, _| (name == "walnut-desk").then(&room))));
+        let laid = |e: &Engine| e.baked.as_ref().map(|b| (b.units, b.stands.len(), b.mesh.count, b.stand_mesh.is_some()));
+        let laptop = laid(&engine).expect("a laptop takes the whole desk");
+        assert!((laptop.0 - 9.43).abs() < 0.2, "a 212 mm lid is 2 units: {}", laptop.0);
+        assert_eq!((laptop.1, laptop.2, laptop.3), (0, 3, false));
+
+        // Every phone beside it gets a stand, not only the first.
+        let phone = |x: f32| ExtraDeviceConfig {
+            screen_aspect: 0.46,
+            input_quarter_turns: 0,
+            crop: [0.0, 0.0, 1.0, 1.0],
+            start: 0.0,
+            end: 5.0,
+            pos_x: x,
+            pos_y: 0.0,
+            pos_z: -0.1,
+            scale: 0.9,
+            yaw_deg: -15.0,
+            pitch_deg: 0.0,
+            roll_deg: 0.0,
+            device_model: None,
+            device_color: mesh::DeviceColor::Black,
+            device_size: mesh::DeviceSize::Pro, watch_band: Default::default(),
+            device_logo: false,
+            flat: false,
+            screen_only: false,
+            screen_corner: 0.02,
+            clay: false,
+            clay_color: [0.9, 0.9, 0.9],
+            custom_finish: false,
+            custom_finish_color: [0.54, 0.545, 0.56],
+            hide_notch: false,
+            corner_radius: 0.65,
+            linked: true,
+            preset: Preset::Static,
+            motion_speed: 1.0,
+            motion_bounce: 0.5,
+            enter: None,
+            leave: None,
+            rotation_markers: Vec::new(),
+            censors: Vec::new(),
+            touches: Vec::new(),
+            touch_offset: 0.0,
+            indicator_radius: 0.03,
+            ripple_size: 0.0,
+            ripple_color: [1.0, 1.0, 1.0],
+            ripple_auto_color: true,
+            hide_indicators: false,
+            device_moves: Vec::new(),
+            face_cam: None,
+            motion_start: None,
+        };
+        engine.set_extra_devices(vec![phone(0.9), phone(1.3)]);
+        assert_eq!(laid(&engine).map(|l| (l.1, l.2, l.3)), Some((2, 9, true)));
+
+        // Another device on the same desk: the room keeps its real size beside it.
+        let mut style = engine.cfg.style.clone();
+        style.device_size = mesh::DeviceSize::Monitor;
+        engine.set_style(style.clone());
+        let monitor = laid(&engine).expect("so does a display");
+        assert!((monitor.0 - 2000.0 / 478.0).abs() < 1e-3, "{}", monitor.0);
+        assert_eq!((monitor.1, monitor.2), (2, 12), "with its keyboard in front of it");
+
+        // It draws, and a prop switched off goes back to the drawn desk.
+        let grey = engine.texture_from_rgba(8, 5, &[128; 8 * 5 * 4]).create_view(&Default::default());
+        engine.render_to_rgba(1.0, &grey);
+        style.stage_prop_mask &= !stage::PROP_PERIPHERALS;
+        engine.set_style(style);
+        assert!(laid(&engine).is_none());
     }
 }

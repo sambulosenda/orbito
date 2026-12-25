@@ -200,14 +200,15 @@ public struct CameraShot: Identifiable, Equatable, Sendable, Codable {
         kind = try c.decode(CameraMoveKind.self, forKey: .kind)
         target = try c.decodeIfPresent(ShotTarget.self, forKey: .target) ?? .camera
         deviceTrack = try c.decodeIfPresent(UUID.self, forKey: .deviceTrack)
-        start = try c.decode(Double.self, forKey: .start)
-        duration = try c.decodeIfPresent(Double.self, forKey: .duration) ?? 3
+        // The file may be someone else's (a template they sent): times within a day, a whole rect.
+        start = min(max(try c.decode(Double.self, forKey: .start), -86_400), 86_400)
+        duration = min(max(try c.decodeIfPresent(Double.self, forKey: .duration) ?? 3, 0), 86_400)
         amount = try c.decodeIfPresent(Float.self, forKey: .amount) ?? 0.5
-        rect = try c.decodeIfPresent([Float].self, forKey: .rect) ?? [0.25, 0.3, 0.5, 0.3]
+        if let r = try c.decodeIfPresent([Float].self, forKey: .rect), r.count == 4 { rect = r }
         keys = try c.decodeIfPresent([CameraKeyframe].self, forKey: .keys) ?? []
         hold = try c.decodeIfPresent(Bool.self, forKey: .hold) ?? false
-        blend = try c.decodeIfPresent(Double.self, forKey: .blend) ?? 0.8
-        blendOut = try c.decodeIfPresent(Double.self, forKey: .blendOut)
+        blend = min(max(try c.decodeIfPresent(Double.self, forKey: .blend) ?? 0.8, 0), 86_400)
+        blendOut = try c.decodeIfPresent(Double.self, forKey: .blendOut).map { min(max($0, 0), 86_400) }
     }
 
     public var move: CameraMove {

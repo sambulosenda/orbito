@@ -477,26 +477,21 @@ extension AppModel {
     /// Re-renders the look thumbnails (after saving a look).
     func refreshLookImages() { renderLooks() }
 
+    /// Pictures of every look and template on the recording, drawn one by one beside the main
+    /// thread: each sets up a renderer, and a desk reads its room, which together would hold up
+    /// the window for seconds. The ones there are stay until theirs is drawn.
     func renderLooks() {
         lookPoster = preview.poster
-        let r = ThumbnailRenderer(width: 240, height: 160)
-        var images: [String: CGImage] = [:]
+        thumbnailsAsked = true
+        var stills: [PresetStill] = []
         for look in Look.all + presets.looks.map(\.look) {
-            let palette = look.colors.map { [$0.0, $0.1] } ?? preview.palette
             var s = look.style(from: defaultStyle)
             s.deviceScale = min(s.deviceScale, 0.8)
-            r.configure(poster: preview.poster, palette: palette, style: s)
-            images[look.id] = r.image(.static, at: 1, cached: false)
+            stills.append(PresetStill(id: look.id, of: .look, palette: look.colors.map { [$0.0, $0.1] } ?? preview.palette, style: s))
         }
-        lookImages = images
-        var stills: [String: CGImage] = [:]
-        let wide = ThumbnailRenderer(width: 352, height: 198)
-        let tall = ThumbnailRenderer(width: 112, height: 198)
         for template in Template.all {
             // At the shape the template is made for (a wide frame, unless it sets one).
             let shape = template.aspect ?? .landscape
-            let r = shape == .landscape ? wide : tall
-            let colors = template.builtInLook?.colors
             var base = defaultStyle
             base.deviceSize = style.deviceSize
             base.watchBand = style.watchBand
@@ -509,10 +504,38 @@ extension AppModel {
                 s.cameraDistance = cam.distance
                 s.cameraPanY = template.still == nil ? 0.075 : 0
             }
-            r.configure(poster: preview.poster, palette: colors.map { [$0.0, $0.1] } ?? preview.palette, style: s)
-            stills[template.id] = r.image(.static, at: 1, cached: false)
+            stills.append(PresetStill(id: template.id, of: shape == .landscape ? .wideTemplate : .tallTemplate,
+                                      palette: template.builtInLook?.colors.map { [$0.0, $0.1] } ?? preview.palette, style: s))
         }
-        templateImages = stills
+        // The desks last: they take the longest.
+        presetStills = stills.filter { $0.style.stage == .none } + stills.filter { $0.style.stage != .none }
+        draw(presetStills)
+    }
+
+    /// Draws the desks among the templates again, now that a room is here.
+    func drawDeskTemplates() {
+        // Whatever was still to come is drawn too.
+        let left = Set(presetStillsLeft.map(\.id))
+        draw(presetStills.filter { $0.style.stage != .none || left.contains($0.id) })
+    }
+
+    private func draw(_ stills: [PresetStill]) {
+        let poster = preview.poster
+        let sizes: [PresetStill.Kind: ThumbnailRenderer] = [.look: ThumbnailRenderer(width: 240, height: 160),
+                                                            .wideTemplate: ThumbnailRenderer(width: 352, height: 198),
+                                                            .tallTemplate: ThumbnailRenderer(width: 112, height: 198)]
+        presetStillsLeft = stills
+        presetStillsTask?.cancel()
+        presetStillsTask = Task { [weak self] in
+            for still in stills {
+                guard let r = sizes[still.of] else { continue }
+                await r.configureAside(poster: poster, palette: still.palette, style: still.style)
+                guard !Task.isCancelled, let self else { return }
+                let image = r.image(.static, at: 1, cached: false)
+                if still.of == .look { self.lookImages[still.id] = image } else { self.templateImages[still.id] = image }
+                self.presetStillsLeft.removeFirst()
+            }
+        }
     }
 
     /// What the studio tiles show depends on: the device's finish and the recording's picture.
@@ -577,16 +600,20 @@ extension AppModel {
         s.cameraDistance = 1.08
         s.lensBlur = 0.22
         let ground = [Rgb(r: 0.16, g: 0.16, b: 0.18), Rgb(r: 0.05, g: 0.05, b: 0.06)]
-        var images: [Stage: CGImage] = [:]
-        for stage in Stage.allCases where stage != .none {
-            s.stage = stage
-            s.studio = stage == .oak ? .bright : (stage == .obsidian || stage == .midnight) ? .rim : .soft
-            s.reflection = (stage == .obsidian || stage == .midnight) ? 0.24 : stage == .concrete ? 0.12 : 0
-            s.bloom = (stage == .obsidian || stage == .midnight || stage == .loft) ? 0.26 : stage == .walnut ? 0.22 : 0.16
-            renderer.configure(poster: preview.poster, palette: ground, style: s)
-            images[stage] = renderer.image(.static, at: 1, cached: false)
+        let poster = preview.poster
+        stageImagesTask?.cancel()
+        stageImagesTask = Task { [weak self] in
+            for stage in Stage.allCases where stage != .none {
+                s.stage = stage
+                s.stageRoom = true
+                s.studio = stage == .oak ? .bright : (stage == .obsidian || stage == .midnight) ? .rim : .soft
+                s.reflection = (stage == .obsidian || stage == .midnight) ? 0.24 : stage == .concrete ? 0.12 : 0
+                s.bloom = (stage == .obsidian || stage == .midnight || stage == .loft) ? 0.26 : stage == .walnut ? 0.22 : 0.16
+                await renderer.configureAside(poster: poster, palette: ground, style: s)
+                guard !Task.isCancelled, let self else { return }
+                self.stageImages[stage] = renderer.image(.static, at: 1, cached: false)
+            }
         }
-        stageImages = images
     }
 
     func pushTitles() { preview.setTitles(liveTitles, cards: cards) }
@@ -736,7 +763,7 @@ extension AppModel {
             try? await Task.sleep(for: .milliseconds(150)) // coalesce slider drags
             guard !Task.isCancelled else { return }
             thumbnails.configure(poster: preview.poster, palette: preview.palette, style: style)
-            if lookImages.isEmpty || lookPoster !== preview.poster { renderLooks() }
+            if !thumbnailsAsked || lookPoster !== preview.poster { renderLooks() }
         }
     }
 
@@ -775,4 +802,13 @@ enum RecordingSource: Identifiable {
         case .window: return "Window"
         }
     }
+}
+
+/// A look or a template, as its thumbnail is drawn.
+struct PresetStill {
+    enum Kind { case look, wideTemplate, tallTemplate }
+    let id: String
+    let of: Kind
+    let palette: [Rgb]
+    let style: Style
 }

@@ -148,6 +148,13 @@ final class AgentBridge {
             return try await gesture(args)
         case "make_for_app":
             return try await makeForApp(args, agent: agent)
+        case "code_clip":
+            let before = Dictionary(uniqueKeysWithValues: models.map { (ObjectIdentifier($0), $0.revision) })
+            var result = try await codeClip(args, agent: agent)
+            if ["create", "update", "edit"].contains(args["op"] as? String ?? "") {
+                result["changed"] = models.contains { m in before[ObjectIdentifier(m)].map { m.revision != $0 } ?? true }
+            }
+            return result
         case "undo", "redo":
             let model = try window(args, change: true)
             let count = min(max((args["steps"] as? NSNumber)?.intValue ?? 1, 1), 20)
@@ -258,7 +265,7 @@ final class AgentBridge {
 
     /// Opens a project, recording or screenshot in a window of its own (or finds the window it's
     /// already in), and waits until it's ready to work on.
-    private func open(_ args: [String: Any]) async throws -> [String: Any] {
+    func open(_ args: [String: Any]) async throws -> [String: Any] {
         guard let path = args["path"] as? String, !path.isEmpty else { throw Refusal("BAD_REQUEST", "path is needed") }
         let url = URL(fileURLWithPath: path).standardizedFileURL
         guard FileManager.default.fileExists(atPath: url.path) else { throw Refusal("NOT_FOUND", "Nothing is at \(path).") }

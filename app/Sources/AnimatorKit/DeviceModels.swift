@@ -21,10 +21,20 @@ public enum DeviceModels {
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }()
 
+    /// Where the photoreal rooms for the 3D desks are kept (`<name>/stage.bin` and its atlases, see
+    /// `Rooms`): ~/Library/Application Support/Orbito/Stages, a folder for each version of them, or
+    /// `ORBITO_STAGES_FOLDER`. A desk with no room there is drawn the simpler way.
+    static let stageFolder: URL = {
+        if let path = ProcessInfo.processInfo.environment["ORBITO_STAGES_FOLDER"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Orbito/Stages/\(Rooms.version)", isDirectory: true)
+    }()
+
     private static let configured: Void = {
         if let folder { setDeviceModelFolder(path: folder.path) }
         AppleModels.prepare()
         Hands.prepare()
+        setStagePackFolder(path: stageFolder.path)
     }()
 
     /// Tells the renderer where models are. Cheap after the first call.
@@ -289,6 +299,12 @@ extension DeviceSize {
         guard pixels.width >= 1200, pixels.height > 0 else { return false }
         let aspect = pixels.width / pixels.height
         return [1.6, 16.0 / 9, 1.539, 1.547].contains { abs(aspect - $0) < 0.012 }
+    }
+
+    /// The device a recording plays on among others: a laptop for a computer's screen, else the
+    /// phone, tablet or watch it matches.
+    public static func hardware(pixels: CGSize) -> DeviceSize {
+        isComputerScreen(pixels: pixels) ? laptop(pixels: pixels) : matching(pixels: pixels)
     }
 
     public static func matching(pixels: CGSize) -> DeviceSize {

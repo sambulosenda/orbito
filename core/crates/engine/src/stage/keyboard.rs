@@ -664,7 +664,7 @@ mod tests {
     #[test]
     fn keyboard_is_seated_and_clear_of_trackpad() {
         for kind in [PropLayout::Desktop, PropLayout::DesktopXdr, PropLayout::DesktopImac] {
-            let (mesh, lighting) = super::super::build_lit(true, kind, super::super::PROP_PERIPHERALS, 0.0, None);
+            let (mesh, lighting) = super::super::build_lit(true, kind, super::super::PROP_PERIPHERALS, 0.0, &[]);
             let [x, _, w, d] = lighting.contacts[3].bounds;
             let [pad, z, r, depth] = lighting.contacts[4].bounds;
             assert!((r * 2.0 / mm(kind) - 160.0).abs() < 0.01);

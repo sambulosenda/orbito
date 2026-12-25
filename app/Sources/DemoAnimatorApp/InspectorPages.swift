@@ -945,6 +945,7 @@ struct StageSection: View {
                 set: { next in
                     model.style.stage = next
                     if next != .none {
+                        model.style.stageRoom = true
                         // A desk stage is drawn round the 3D devices: it takes the place of a rendered scene.
                         model.scene = nil
                         if next == .oak { model.style.studio = .bright }
@@ -972,6 +973,7 @@ struct StageSection: View {
                 guard let hovered else { model.previewStyle(nil); return }
                 var look = model.style
                 look.stage = hovered
+                look.stageRoom = true
                 model.previewStyle(look, name: hovered.title)
             })
             if model.style.stage != .none {
@@ -982,6 +984,15 @@ struct StageSection: View {
 
                 Toggle("Workspace Props", isOn: $model.style.stageProps)
                     .help("Places the architectural desk lamp, botanical planter, wall art, keyboard, trackpad, coffee cup, or MagSafe stand in the studio")
+
+                Toggle("Photoreal Room", isOn: $model.style.stageRoom)
+                    .help("Puts the desk in a photoreal room, downloaded the first time it's used. Off, the desk is the simpler drawn one, as in videos made before Bezelcut 1.10")
+                if model.style.stageRoom {
+                    Text("The room needs Auto lighting and every prop on. Anything else uses a simpler drawn desk.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
 
                 if model.style.stageProps {
                     LazyVGrid(columns: [GridItem(.flexible(), spacing: 6), GridItem(.flexible(), spacing: 6)], spacing: 6) {
@@ -1070,6 +1081,13 @@ struct VideoPage: View {
     let index: Int?
     let preview: PreviewController
 
+    private var codeClipURL: URL? {
+        guard let clips = model.footage?.clips, !clips.isEmpty else { return nil }
+        let k = index.flatMap { model.recording(ofSegment: $0) } ?? model.recordingAtPlayhead ?? 0
+        let url = clips[min(max(0, k), clips.count - 1)].url
+        return model.codeClip(for: url) != nil ? url : nil
+    }
+
     var body: some View {
         @Bindable var model = model
         InspectorActions {
@@ -1088,6 +1106,12 @@ struct VideoPage: View {
             .help("Drag over anything else to hide")
         }
         .buttonStyle(InspectorPillButtonStyle())
+
+        // The code clip picked (or under the playhead), when Device 1 plays one.
+        if let url = codeClipURL {
+            InspectorGroupHeader("Screen")
+            CodeClipInspector(url: url)
+        }
 
         InspectorGroupHeader("Look")
         DeviceLookSection(preview: preview)

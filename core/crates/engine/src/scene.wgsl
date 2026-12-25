@@ -1440,7 +1440,7 @@ fn limb_ray(p: vec3<f32>, l: vec3<f32>, i: i32) -> vec2<f32> {
 fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var lit = 1.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let h = limb_ray(p, l, i);
@@ -1457,7 +1457,7 @@ fn limb_light(p: vec3<f32>, l: vec3<f32>) -> f32 {
 fn limb_shade(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var sum = 1e-6;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }
         let h = limb_ray(p, l, i);
@@ -1471,7 +1471,7 @@ fn limb_shade(p: vec3<f32>, l: vec3<f32>) -> f32 {
 fn limb_light_on_skin(p: vec3<f32>, l: vec3<f32>) -> f32 {
     var lit = 1.0;
     let n = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= n) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }
         let h = limb_ray(p, l, i);
@@ -1495,7 +1495,7 @@ fn limb_before(p: vec3<f32>, n: vec3<f32>, i: i32) -> f32 {
 fn limb_near(p: vec3<f32>, n: vec3<f32>, reach: f32) -> f32 {
     var near = 0.0;
     let count = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= count) { break; }
         if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
         let a = g.limb_a[i].xyz;
@@ -1867,7 +1867,7 @@ fn limb_cover(p: vec3<f32>, n: vec3<f32>) -> f32 {
     var part = -1.0;
     var most = 0.0;
     let count = i32(g.limb_n.x + 0.5);
-    for (var i = 0; i < 40; i++) {
+    for (var i = 0; i < 48; i++) {
         if (i >= count) { break; }
         let a = g.limb_a[i].xyz;
         let ab = g.limb_b[i].xyz - a;
@@ -3038,7 +3038,7 @@ fn screen_color(in: VOut) -> vec3<f32> {
         var seen = 0.0;
         let r_own = normalize((g.inv_model * vec4<f32>(r, 0.0)).xyz);
         let count = i32(g.limb_n.x + 0.5);
-        for (var i = 0; i < 40; i++) {
+        for (var i = 0; i < 48; i++) {
             if (i >= count) { break; }
             if (g.limb_b[i].w > 99.5) { continue; }       // the palm shades the device, not these
             let h = limb_ray(p_own, r_own, i);
@@ -4071,6 +4071,104 @@ fn stage_color(in: StageOut) -> vec4<f32> {
     }
 
     return vec4<f32>(filmic_grade(c, kind, mood), 1.0);
+}
+
+// ---------- baked stage ----------
+// A room lit offline: its atlases already hold the finished, display-ready picture of every surface,
+// the device's shadow included. Only what changes with the recording is added here.
+
+@group(2) @binding(0) var baked_tex: texture_2d_array<f32>;
+@group(2) @binding(1) var baked_samp: sampler;
+@group(2) @binding(2) var baked_shadow: texture_depth_2d;
+@group(2) @binding(3) var baked_shadow_samp: sampler_comparison;
+
+// How much of a desk's key light the devices on it let through to a point: sharp where they touch
+// it and softer the further off they are, as a light as wide as this one (`g.stage.w`) casts it.
+fn baked_key_light(world: vec3<f32>, n: vec3<f32>, frag: vec2<f32>) -> f32 {
+    let ndc = (g.light_vp * vec4<f32>(world + n * 0.012, 1.0)).xyz;
+    let uv = vec2<f32>(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    if (any(uv < vec2<f32>(0.0)) || any(uv > vec2<f32>(1.0)) || ndc.z >= 1.0) { return 1.0; }
+    let axes = transpose(mat3x3<f32>(g.light_vp[0].xyz, g.light_vp[1].xyz, g.light_vp[2].xyz));
+    let across = vec2<f32>(length(axes[0]), length(axes[1])) * 0.5; // uv to a unit
+    let deep = 1.0 / length(axes[2]);                               // units to the depth
+    let spin = fract(52.9829189 * fract(dot(frag, vec2<f32>(0.06711056, 0.00583715)))) * 6.2831853;
+    // What stands in the way within reach of the light's own width, and how far off it is.
+    let reach = clamp(1.7 * g.stage.w, 0.03, 0.7);
+    let texels = vec2<f32>(textureDimensions(baked_shadow));
+    var gap = 0.0;
+    var found = 0.0;
+    for (var i = 0; i < 20; i++) {
+        let a = f32(i) * 2.3999632 + spin;
+        let at = uv + vec2<f32>(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / 20.0) * reach * across;
+        let d = textureLoad(baked_shadow, vec2<i32>(clamp(at, vec2<f32>(0.0), vec2<f32>(0.9995)) * texels), 0);
+        if (d < ndc.z) {
+            gap += (ndc.z - d) * deep;
+            found += 1.0;
+        }
+    }
+    if (found < 0.5) { return 1.0; }
+    let radius = clamp(0.5 * g.stage.w * gap / found, 0.006, 0.7);
+    var lit = 0.0;
+    for (var i = 0; i < 48; i++) {
+        let a = f32(i) * 2.3999632 + spin;
+        let at = uv + vec2<f32>(cos(a), sin(a)) * sqrt((f32(i) + 0.5) / 48.0) * radius * across;
+        lit += textureSampleCompareLevel(baked_shadow, baked_shadow_samp, at, ndc.z);
+    }
+    return lit / 48.0;
+}
+
+@fragment
+fn fs_baked(in: StageOut) -> @location(0) vec4<f32> { return baked_color(in); }
+
+fn baked_color(in: StageOut) -> vec4<f32> {
+    // The room's walls, floor and ceiling (layers 2 and 4) face into it: from outside, the camera
+    // looks through them. (Leaves, among the props, are single sheets with two sides.)
+    let layer = i32(in.material + 0.5);
+    if (layer == 2 || layer == 4) {
+        let to_cam = g.cam_pos.xyz - in.world;
+        if (dot(in.normal, to_cam) < 0.0) { discard; }
+        // From behind the back wall, the sides of its slats go with it.
+        let ahead = normalize(g.stage_model[2].xyz);
+        let sideways = abs(dot(normalize(in.normal), normalize(g.stage_model[0].xyz))) > 0.7;
+        if (sideways && dot(to_cam, ahead) < 0.0 && dot(in.world - g.model[3].xyz, ahead) < 0.0) { discard; }
+    }
+    let spot = textureSample(baked_tex, baked_samp, in.uv, i32(in.material + 0.5));
+    var c = spot.rgb;
+    if (g.stage.w > 0.0) {
+        // A whole desk: what stands on it takes the key light, and close under it the rest.
+        let n = normalize(in.normal);
+        if (spot.a < 0.985) { c *= mix(spot.a, 1.0, baked_key_light(in.world, n, in.pos.xy)); }
+        if (n.y > 0.7 && in.local.y < 0.008 && in.local.y > -0.08) {
+            var contact = 0.0;
+            for (var i = 0; i < 8; i++) {
+                let f = g.contacts[i];
+                if (f.shape.w > 0.0) {
+                    let delta = in.local.xz - f.bounds.xy;
+                    let local = vec2<f32>(dot(delta, f.shape.xy), dot(delta, vec2<f32>(-f.shape.y, f.shape.x)));
+                    let d = max(0.0, sd_round_rect(local, f.bounds.zw, f.shape.z));
+                    contact = max(contact, (0.45 * exp(-d * 60.0) + 0.38 * exp(-d * 9.0)) * f.shape.w);
+                }
+            }
+            c *= 1.0 - contact;
+        }
+    }
+
+    // The live screen's glow on what lies in front of it.
+    let dev_c = (g.model * vec4<f32>(0.0, 0.0, 0.0, 1.0)).xyz;
+    let dev_f = normalize((g.model * vec4<f32>(0.0, 0.0, 1.0, 0.0)).xyz);
+    let rel = in.world - dev_c;
+    let facing = max(dot(normalize(in.normal), normalize(-rel)), 0.0);
+    let cone = smoothstep(0.0, 0.9, dot(normalize(rel), dev_f)) * facing / (1.0 + dot(rel, rel) * 0.9);
+    c += screen_average() * (c * 1.6 + vec3<f32>(0.012)) * cone * (0.35 + g.bloom.w * 0.5);
+
+    let uv = in.pos.xy * g.resolution.zw;
+    let vig = uv - 0.5;
+    c *= 1.0 - 0.26 * dot(vig, vig);
+    if (g.bg_motion.w > 0.0) {
+        let gn = hash(in.pos.xy * 0.37 + vec2<f32>(g.bg_motion.y * 977.0, g.bg_motion.y * 613.0)) - 0.5;
+        c *= 1.0 + gn * 0.20 * g.bg_motion.w;
+    }
+    return vec4<f32>(c, 1.0);
 }
 
 // ---------- face cam ----------

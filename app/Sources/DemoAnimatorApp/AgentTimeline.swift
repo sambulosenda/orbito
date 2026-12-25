@@ -761,7 +761,7 @@ extension AgentBridge {
                 if model.aspect.isWide(custom: model.customSize), abs(side) > 0.05 {
                     added = added.map { t in
                         guard t.background == .none else { return t } // the template's own backing: where it put it
-                        return Template.beside(t, deviceOnRight: side > 0, wide: model.deviceIsWide)
+                        return Template.beside(t, deviceOnRight: side > 0, wide: model.groupIsWide)
                     }
                 }
                 model.titles = model.titles.filter(\.isPicture) + added

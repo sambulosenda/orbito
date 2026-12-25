@@ -117,6 +117,11 @@ struct CanvasView: View {
                             .frame(maxHeight: .infinity, alignment: .top)
                             .padding(.top, 16)
                     }
+                    if preview.error == nil {
+                        DeskRoomNote()
+                            .frame(maxHeight: .infinity, alignment: .top)
+                            .padding(.top, 14)
+                    }
                     if model.drawingZoom || model.drawingCensor {
                         Label(model.drawingCensor ? "Drag over what to blur · Esc to cancel"
                                                   : "Drag over the screen to choose the area to zoom to · Esc to cancel",

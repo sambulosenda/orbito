@@ -302,6 +302,12 @@ pub fn studio(s: Studio) -> Arc<EnvMap> {
 /// Loads a Radiance `.hdr` (RGBE, new-style RLE or flat) equirectangular image as an environment.
 /// The image's centre faces the camera.
 pub fn load_hdr(path: &std::path::Path) -> Result<EnvMap, String> {
+    load_hdr_muted(path, 1.0)
+}
+
+/// Like [`load_hdr`], with only `colour` (0..1) of the picture's colour kept. A camera set for a
+/// warm room takes much of its colour out again; without that, silver metal in it looks gold.
+pub fn load_hdr_muted(path: &std::path::Path, colour: f32) -> Result<EnvMap, String> {
     let data = std::fs::read(path).map_err(|e| format!("{}: {e}", path.display()))?;
     let (w, h, rgbe) = decode_rgbe(&data).map_err(|e| format!("{}: {e}", path.display()))?;
     let src = Level {
@@ -314,7 +320,9 @@ pub fn load_hdr(path: &std::path::Path) -> Result<EnvMap, String> {
                     [0.0; 3]
                 } else {
                     let f = 2f32.powi(p[3] as i32 - 136);
-                    [p[0] as f32 * f, p[1] as f32 * f, p[2] as f32 * f]
+                    let c = [p[0] as f32 * f, p[1] as f32 * f, p[2] as f32 * f];
+                    let grey = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                    c.map(|v| grey + (v - grey) * colour)
                 }
             })
             .collect(),

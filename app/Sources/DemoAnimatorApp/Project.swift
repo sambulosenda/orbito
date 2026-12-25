@@ -47,6 +47,8 @@ extension AppModel {
         file.customSize = aspect == .custom ? customSize : nil
         file.screenChrome = screenChrome.isActive ? screenChrome : nil
         file.callouts = callouts.isEmpty ? nil : callouts
+        let drawn = codeClipsPlayed
+        file.codeClips = drawn.isEmpty ? nil : drawn
         file.hands = hands.isEmpty ? nil : hands
         file.typing = typing.isEmpty ? nil : typing
         file.scene = scene
@@ -63,6 +65,13 @@ extension AppModel {
         var packaged: [String: String]
     }
 
+    /// Every file the project could come to show, not only those it shows now: a background
+    /// that's set but not chosen, a logo with no card on, a picture a code clip's control
+    /// goes back to.
+    var filesNamed: [URL] {
+        (projectFile(savedIn: nil)?.files ?? []) + codeClipsPlayed.flatMap(\.picturesNamed)
+    }
+
     /// The project as a package. `dir` is the folder the package goes in (recordings are also
     /// noted relative to it, as before packages). Files inside the project's own package
     /// (`current`) are always copied in, since that's the package being replaced; the rest only
@@ -72,6 +81,7 @@ extension AppModel {
     func packageContents(savedIn dir: URL?, embedOthers: Bool, current: URL? = nil,
                          lastPackaged: [String: String] = [:], keepOutside: Set<String> = []) throws -> PackageContents {
         guard var file = projectFile(savedIn: dir) else { throw ProjectError.empty }
+        let keepOutside = keepOutside.union(movies(showing: keepOutside, outside: current))
         file.keepOutside = keepOutside.isEmpty ? nil : keepOutside.sorted()
         var copies: [ProjectPackage.Copy] = []
         var packaged: [String: String] = [:]
@@ -96,6 +106,17 @@ extension AppModel {
         }
         file.packaged = packaged.isEmpty ? nil : packaged
         return PackageContents(json: try file.encoded(), copies: copies, packaged: packaged)
+    }
+
+    /// The code clips' movies that show one of `pictures` (paths): what's kept out of the package
+    /// isn't to get in as a movie of it, filmed when a control changed. One that is already in
+    /// the package `current` came with it, and stays.
+    private func movies(showing pictures: Set<String>, outside current: URL?) -> [String] {
+        guard !pictures.isEmpty else { return [] }
+        return playedURLs.filter { url in
+            codeClip(for: url)?.pictures.contains { pictures.contains($0.standardizedFileURL.path) } == true
+                && current.map { ProjectPackage.isInside(url, package: $0) } != true
+        }.map(\.standardizedFileURL.path)
     }
 
     /// Writes the project as a package at `url` outside its document (the screenshot harness).
@@ -127,10 +148,13 @@ extension AppModel {
     /// Shows a project read from its file. `url` is the project's file (nil for a draft never
     /// saved, brought back from autosave), `dir` the folder its relative paths start from, and
     /// `unsaved` that what's in `file` isn't in a file of its own yet. False when a recording it
-    /// uses couldn't be found and nobody pointed it out.
-    func present(_ file: ProjectFile, from url: URL?, savedIn dir: URL?, named name: String, unsaved: Bool = false) async -> Bool {
+    /// uses couldn't be found and nobody pointed it out. `received` is where one from another Mac
+    /// was read from, while its owner hasn't been asked about the files on this Mac it uses.
+    func present(_ file: ProjectFile, from url: URL?, savedIn dir: URL?, named name: String, unsaved: Bool = false,
+                 receivedFrom received: URL? = nil) async -> Bool {
         var file = file
         file.follow(FileAccess.regain(file.bookmarks))
+        await refilmCodeClips(&file, receivedFrom: received)
         // A recording that isn't where the project says (moved, renamed, or, in the
         // sandboxed copy, never handed over) can be pointed out, one at a time.
         var located = false
@@ -155,6 +179,52 @@ extension AppModel {
         // Found by hand, the new place is a change to save, or it is asked for again next time.
         loadProject(file, footage: footage!, from: url, unsaved: located || unsaved)
         return true
+    }
+
+    /// The code clips the project names, known to the window; any whose movie is gone from
+    /// everywhere the project looks (a cache cleared, a project from a Mac that didn't package
+    /// it) is filmed again from its page. A project from another Mac only shows its own pictures
+    /// that way: one naming a picture on this Mac would put it in a movie, and the movie in the
+    /// project, before its owner has been asked (see `ProjectDocument.askAboutCopying`).
+    private func refilmCodeClips(_ file: inout ProjectFile, receivedFrom received: URL?) async {
+        var moved: [String: URL] = [:]
+        let clips = file.codeClips ?? []
+        let names = Set(clips.map(\.fileName))
+        for clip in clips {
+            register(clip)
+            var named = file.files.filter { $0.lastPathComponent == clip.fileName }
+            if named.isEmpty {
+                // A picture of its has changed since, and its name with it: its movie is the one
+                // of its own that no other version saved here goes by.
+                let id = String(clip.id.uuidString.lowercased().prefix(8))
+                let old = file.files.filter { CodeClip.parts(ofFileNamed: $0.lastPathComponent)?.id == id && !names.contains($0.lastPathComponent) }
+                if let name = old.first?.lastPathComponent, old.allSatisfy({ $0.lastPathComponent == name }) {
+                    named = old
+                    codeClips[name] = clip
+                }
+            }
+            guard !named.isEmpty, !named.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) else { continue }
+            if let received, !clip.pictures.allSatisfy({ ProjectPackage.isInside($0, package: received) }) {
+                documentLog.error("not filming \(clip.name, privacy: .public) again: it names pictures outside its project")
+                continue
+            }
+            do {
+                let out = try await CodeClipRenderer.render(clip)
+                for u in named { moved[u.path] = out.movie }
+            } catch {
+                documentLog.error("couldn't film \(clip.name, privacy: .public) again: \(String(describing: error), privacy: .public)")
+            }
+        }
+        file.follow(moved)
+    }
+
+    /// Every code clip the project plays (each version once), to save with it.
+    var codeClipsPlayed: [CodeClip] {
+        var seen = Set<String>()
+        return playedURLs.compactMap { url in
+            guard seen.insert(url.lastPathComponent).inserted else { return nil }
+            return codeClip(for: url)
+        }
     }
 
     /// Asks where a project's recording is now. Nil when the answer is to give up. As a sheet on

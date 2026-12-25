@@ -197,6 +197,243 @@ final class TemplateTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: image.path))
     }
 
+    func testATemplateWithWildNumbersDoesNoHarm() async throws {
+        let from = try await project(8)
+        from.shots = [CameraShot(kind: .zoomToArea, start: 1)]
+        from.titles = [Title()]
+        let made = try await from.saveTemplate(named: "Wild")
+        var sent = PackedTemplate(try XCTUnwrap(made))
+        sent.template.shots[0].rect = []
+        sent.template.shots[0].duration = 1e300
+        sent.template.titles[0].start = 1e300
+        sent.template.length = -5
+        let got = try JSONDecoder().decode(PackedTemplate.self, from: JSONEncoder().encode(sent)).unpack()
+        XCTAssertEqual(got.shots[0].rect.count, 4)
+        XCTAssertLessThanOrEqual(got.shots[0].duration, 86_400)
+        XCTAssertLessThanOrEqual(got.titles[0].start, 86_400)
+        XCTAssertGreaterThan(got.length, 0)
+        let to = try await project(6)
+        to.previewTemplate(got)
+        to.previewTemplate(nil)
+        to.apply(got)
+        XCTAssertNotNil(try? JSONEncoder().encode(XCTUnwrap(to.projectFile(savedIn: nil))))
+    }
+
+    func testTheThumbnailsAreDrawnWithoutHoldingUpTheWindow() async throws {
+        let model = try await project(6)
+        model.presetStillsTask?.cancel()
+        (model.templateImages, model.lookImages) = ([:], [:])
+        let asked = ContinuousClock.now
+        model.renderLooks()
+        XCTAssertTrue(model.templateImages.isEmpty && model.lookImages.isEmpty, "they come after")
+        XCTAssertLessThan(ContinuousClock.now - asked, .seconds(1))
+        await model.presetStillsTask?.value
+        XCTAssertEqual(Set(model.templateImages.keys), Set(Template.all.map(\.id)))
+        XCTAssertTrue(Set(Look.all.map(\.id)).isSubset(of: model.lookImages.keys))
+        // Drawn again, they keep their pictures until the new ones are there.
+        model.renderLooks()
+        XCTAssertEqual(model.templateImages.count, Template.all.count)
+        model.presetStillsTask?.cancel()
+    }
+
+    func testAPictureKeptOutOfAProjectStaysOutOfItsCodeClipsMovieToo() async throws {
+        let model = try await project(6)
+        let (secret, movie) = (try picture("private", 40, 40), folder.appendingPathComponent("drawn.mov"))
+        try FileManager.default.copyItem(at: try picture("frame", 40, 80), to: movie)
+        let clip = CodeClip(name: "Card", source: "<img src=a.png>", controls: [], width: 80, height: 160, scale: 2, images: ["a.png": secret])
+        model.codeClips[movie.lastPathComponent] = clip
+        model.extraTracks = [DeviceTrack(url: movie, duration: 2, start: 0)]
+        func paths(_ keep: Set<String>, _ current: URL? = nil) throws -> (copied: [String], kept: [String]) {
+            let c = try model.packageContents(savedIn: nil, embedOthers: true, current: current, keepOutside: keep)
+            return (c.copies.map(\.from.lastPathComponent), try ProjectFile.decode(c.json).keepOutside ?? [])
+        }
+        XCTAssertTrue(try paths([]).copied.contains("drawn.mov"))
+        let out = try paths([secret.standardizedFileURL.path])
+        XCTAssertFalse(out.copied.contains("drawn.mov") || out.copied.contains("private.png"), "\(out.copied)")
+        XCTAssertTrue(out.kept.contains(movie.standardizedFileURL.path))
+        // A movie that came in the package stays in it.
+        XCTAssertTrue(try paths([secret.standardizedFileURL.path], folder).copied.contains("drawn.mov"))
+    }
+
+    func testAPictureAProjectNamesButDoesNotShowIsAskedAbout() async throws {
+        let model = try await project(6)
+        let (backdrop, logo) = (try picture("backdrop", 64, 64), try picture("logo", 64, 64))
+        (model.backgroundImage, model.backgroundMode, model.cards.logo) = (backdrop, .gradient, logo)
+        let file = try XCTUnwrap(model.projectFile(savedIn: nil))
+        XCTAssertFalse(file.filesInUse.contains(backdrop) || file.filesInUse.contains(logo), "a save leaves them out")
+        XCTAssertTrue(Set([backdrop, logo]).isSubset(of: model.filesNamed), "but either could be switched on")
+    }
+
+    func testDeletingATemplateLeavesItsPicturesToTheProjectsUsingIt() async throws {
+        let from = try await project(8)
+        (from.backgroundImage, from.backgroundMode) = (try picture("backdrop", 64, 64), .image)
+        let made = try await from.saveTemplate(named: "Used")
+        let saved = try XCTUnwrap(made)
+        let to = try await project(6)
+        to.apply(saved)
+        try TemplateStore.delete(saved.id)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: try XCTUnwrap(to.backgroundImage).path))
+        XCTAssertFalse(TemplateStore.load().contains { $0.id == saved.id })
+        // One with nothing of its own goes altogether.
+        from.backgroundMode = .auto
+        let again = try await from.saveTemplate(named: "Plain")
+        let plain = try XCTUnwrap(again)
+        try TemplateStore.delete(plain.id)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: TemplateStore.folder(of: plain.id).path))
+    }
+
+    func testAWindowsTemplateKeepsAPhoneAndThePhonesKeepsTheWindow() async throws {
+        let window = try await project(6, 1512, 982), phone = try await project(6)
+        (window.style.deviceSize, window.style.screenOnly) = (.laptop, true)
+        phone.style.deviceSize = .pro
+        phone.style.screenOnly = false
+        let a = window.template(named: "Window"), b = phone.template(named: "Phone")
+        phone.apply(a)
+        XCTAssertEqual(phone.style.deviceSize, .pro)
+        XCTAssertFalse(phone.style.screenOnly)
+        window.apply(b)
+        XCTAssertEqual(window.style.deviceSize, .laptop)
+        XCTAssertTrue(window.style.screenOnly)
+        // A laptop's scene leaves a window a window too.
+        let laptop = try await project(6, 1512, 982)
+        (laptop.style.deviceSize, laptop.style.screenOnly) = (.laptop, false)
+        window.apply(laptop.template(named: "Laptop"))
+        XCTAssertTrue(window.style.screenOnly)
+    }
+
+    private func pair(_ layout: MultiDeviceLayout) async throws -> AppModel {
+        let model = try await project(8)
+        model.extraTracks = [DeviceTrack(url: try picture(UUID().uuidString, 390, 844), duration: 5, start: 0)]
+        model.applyMultiDeviceLayout(layout)
+        return model
+    }
+
+    func testASequencesTemplateStaysASequenceAndAPairsAPair() async throws {
+        let sequence = try await pair(.sequence), together = try await pair(.sideBySide)
+        let a = sequence.template(named: "Sequence"), b = together.template(named: "Pair")
+        XCTAssertEqual(a.inSequence, true)
+        XCTAssertNil(b.inSequence)
+        let one = try await pair(.sideBySide)
+        one.apply(a)
+        XCTAssertGreaterThan(one.extraTracks[0].start, 0, "one after the other, not both in one place")
+        XCTAssertNotNil(one.primaryVisibleEnd)
+        let two = try await pair(.sequence)
+        two.apply(b)
+        XCTAssertEqual(two.extraTracks[0].start, 0)
+        XCTAssertNil(two.primaryVisibleEnd)
+        XCTAssertNotEqual(two.extraTracks[0].posX, 0)
+    }
+
+    func testADevicesClipsKeepTogetherInASequence() async throws {
+        let model = try await project(8)
+        var (a, b, c) = (DeviceTrack(url: try picture("a", 390, 844), duration: 3, start: 0),
+                         DeviceTrack(url: try picture("b", 390, 844), duration: 3, start: 3),
+                         DeviceTrack(url: try picture("c", 390, 844), duration: 4, start: 0))
+        (b.lane, a.name, b.name, c.name) = (a.id, "a", "b", "c")
+        model.extraTracks = [a, b, c]
+        model.applyMultiDeviceLayout(.sequence)
+        XCTAssertEqual(model.extraTracks.map(\.start), [8, 11, 14])
+        XCTAssertEqual(model.extraTracks.map(\.duration), [3, 3, 4])
+        XCTAssertEqual(model.extraTracks.map(\.enter), [.slide, nil, .slide])
+        XCTAssertEqual(model.extraTracks.map(\.leave), [nil, .slide, nil])
+        model.applyMultiDeviceLayout(.sideBySide)
+        XCTAssertEqual(model.extraTracks.map(\.start), [0, 3, 0])
+        // Another shape leaves the times of all of them alone.
+        for i in 0..<2 { model.extraTracks[i].start += 2 }
+        model.aspect = .portrait
+        XCTAssertEqual(model.extraTracks.map(\.start), [2, 5, 0])
+    }
+
+    func testTheLayoutDevicesStandInIsFoundWhateverWasAskedForLast() async throws {
+        let model = try await pair(.sideBySide)
+        model.applyMultiDeviceLayout(.fan)
+        model.undo()
+        XCTAssertEqual(model.standingLayout(in: .landscape), .sideBySide)
+        // On a desk, a size set by hand is the user's.
+        let desk = try await pair(.ecosystemDesk)
+        XCTAssertNotNil(desk.standingLayout(in: .landscape))
+        desk.style.deviceScale *= 0.8
+        XCTAssertNil(desk.standingLayout(in: .landscape))
+    }
+
+    func testATemplateDoneAgainIsStillTheTemplates() async throws {
+        let model = try await project(8)
+        let clay = try XCTUnwrap(Template.all.first { $0.style(from: defaultStyle, aspect: .landscape, wideDevice: false).clay })
+        model.checkpoint()
+        model.apply(clay)
+        XCTAssertTrue(model.style.clay)
+        model.undo()
+        XCTAssertFalse(model.style.clay)
+        model.redo()
+        XCTAssertTrue(model.style.clay)
+        XCTAssertFalse(model.styleBeforeTemplate.clay, "the next template takes it off again")
+    }
+
+    func testChangingACodeClipKeepsTheTrimAndNeverReplacesANewerOne() async throws {
+        let model = try await project(8)
+        func version(_ title: String) throws -> (clip: CodeClip, movie: URL) {
+            var clip = first
+            clip.values = ["title": .string(title)]
+            let movie = folder.appendingPathComponent(clip.fileName)
+            try FileManager.default.copyItem(at: try picture(UUID().uuidString, 390, 844), to: movie)
+            return (clip, movie)
+        }
+        let control = CodeClip.Control(id: "title", type: .text, label: "Title", defaultValue: .string("One"))
+        let first = CodeClip(name: "Card", source: "<p></p>", controls: [control], width: 390, height: 844, scale: 2, duration: 8)
+        let (one, two, three) = (try version("a"), try version("b"), try version("c"))
+        for v in [one, two, three] { model.register(v.clip) }
+        await model.replaceFootageClips([FootageClip(url: one.movie, duration: 8)], keepingEdits: true)
+        model.preview.setTrim(start: 1, end: 5)
+        let changed = await model.changeCodeClip(one.clip, to: two.clip, movie: two.movie)
+        XCTAssertTrue(changed)
+        XCTAssertEqual(model.footage?.clips.map(\.url), [two.movie])
+        XCTAssertEqual(model.preview.trimStart, 1, accuracy: 0.01)
+        XCTAssertEqual(model.preview.trimEnd, 5, accuracy: 0.01)
+        // Filmed from the first, it comes after the second is in: that one stays.
+        let late = await model.changeCodeClip(one.clip, to: three.clip, movie: three.movie)
+        XCTAssertFalse(late)
+        XCTAssertEqual(model.footage?.clips.map(\.url), [two.movie])
+    }
+
+    func testANewShapeKeepsWhenADeviceShowsAndItsTurn() async throws {
+        let model = try await pair(.angledPair)
+        XCTAssertNotNil(model.standingLayout(in: .landscape))
+        model.extraTracks[0].start = 3
+        model.extraTracks[0].enter = .slide
+        model.extraTracks[0].linked = false
+        model.extraTracks[0].yawDeg = 40
+        let (x, y, scale) = (model.extraTracks[0].posX, model.extraTracks[0].posY, model.extraTracks[0].scale)
+        let own = model.style.deviceYawDeg
+        model.aspect = .portrait
+        let t = model.extraTracks[0]
+        XCTAssertEqual(t.start, 3)
+        XCTAssertEqual(t.enter, .slide)
+        XCTAssertFalse(t.linked)
+        XCTAssertEqual(t.yawDeg, 40)
+        XCTAssertFalse((t.posX, t.posY, t.scale) == (x, y, scale), "arranged again for the new shape")
+        // One left as it was is what the layout makes of the new shape.
+        let plain = try await pair(.angledPair)
+        XCTAssertEqual(plain.style.deviceYawDeg, own)
+        plain.aspect = .portrait
+        let fresh = try await pair(.angledPair)
+        fresh.aspect = .portrait
+        fresh.applyMultiDeviceLayout(.angledPair)
+        XCTAssertEqual(plain.extraTracks[0].yawDeg, fresh.extraTracks[0].yawDeg, accuracy: 0.01)
+    }
+
+    func testAHandPutOnAfterUndoingATemplateIsTheUsers() async throws {
+        let model = try await project(8)
+        func use(_ name: String) throws { model.apply(try XCTUnwrap(Template.all.first { $0.name == name })) }
+        model.checkpoint()
+        try use("In Hand")
+        let hand = model.style.hand
+        try XCTSkipIf(hand == 0, "the hand's files aren't built (tools/hands)")
+        model.undo()
+        XCTAssertEqual(model.style.hand, 0)
+        model.style.hand = hand
+        XCTAssertEqual(model.styleBeforeTemplate.hand, hand)
+    }
+
     func testBuiltInTemplatesWithACameraFillTheVideo() {
         XCTAssertGreaterThanOrEqual(Template.all.count, 29)
         XCTAssertEqual(Set(Template.all.map(\.name)).count, Template.all.count)

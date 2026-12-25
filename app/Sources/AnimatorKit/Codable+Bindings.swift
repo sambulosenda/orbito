@@ -253,7 +253,7 @@ extension Style: Codable {
              bgVideoBlur, bgVideoDim, bgImageBlur, bgImageDim, bgGradient, bgGradientAngleDeg,
              bgBlend, bgBlendColor, bgBlendOpacity, bgMotion, bgMotionSpeed, bgMotionAmount, bgGrain, grainWholeFrame, bgEven, vignette, vignetteSoftness, hand, handLeft, handPointer, handThumb, handHold, handBoth, handTouchScreen, bgParallax, clay, clayColor, scrollScreen,
              shadowBelow, shadowDistance, shadowTinted, shadowTint, glow, glowColor,
-             cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageProps, stagePropMask, stageMood,
+             cameraYawDeg, cameraPitchDeg, cameraPanX, cameraPanY, cameraDistance, cameraLens, stage, stageRoom, stageProps, stagePropMask, stageMood,
              screenSharpen, customFinish, customFinishColor, hideNotch, gradeExposure, gradeContrast, gradeSaturation,
              lights, roomLight, realShadows
     }
@@ -373,6 +373,8 @@ extension Style: Codable {
         s.cameraDistance = try bounded(.cameraDistance, 0.3...3, s.cameraDistance)
         s.cameraLens = try bounded(.cameraLens, 0.4...3, s.cameraLens)
         s.stage = try c.decodeIfPresent(Stage.self, forKey: .stage) ?? .none
+        // A desk saved before there were photoreal rooms keeps the drawn one it was made with.
+        s.stageRoom = try b(.stageRoom) ?? (s.stage == .none)
         s.stageProps = try b(.stageProps) ?? true
         s.stagePropMask = try c.decodeIfPresent(UInt32.self, forKey: .stagePropMask) ?? StageProp.allMask
         s.stageMood = try c.decodeIfPresent(StageMood.self, forKey: .stageMood) ?? .auto
@@ -514,7 +516,10 @@ extension Style: Codable {
         if cameraPanY != 0 { try c.encode(cameraPanY, forKey: .cameraPanY) }
         if cameraDistance != 1 { try c.encode(cameraDistance, forKey: .cameraDistance) }
         if cameraLens != 1 { try c.encode(cameraLens, forKey: .cameraLens) }
-        if stage != .none { try c.encode(stage, forKey: .stage) }
+        if stage != .none {
+            try c.encode(stage, forKey: .stage)
+            try c.encode(stageRoom, forKey: .stageRoom)
+        }
         if !stageProps { try c.encode(stageProps, forKey: .stageProps) }
         if stagePropMask != StageProp.allMask { try c.encode(stagePropMask, forKey: .stagePropMask) }
         if stageMood != .auto { try c.encode(stageMood, forKey: .stageMood) }

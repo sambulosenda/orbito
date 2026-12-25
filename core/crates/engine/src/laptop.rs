@@ -21,7 +21,7 @@ const TOP_ROLL: f32 = 0.78;
 const BOTTOM_ROLL: f32 = 3.0;
 
 /// Millimetres to world units: the lid is 2 units tall, a 14-inch laptop's about 212 mm.
-const MM: f32 = 2.0 / 212.0;
+pub(crate) const MM: f32 = 2.0 / 212.0;
 
 /// Added to the material of every vertex of the lid and its screen: the vertex shader turns
 /// those about the hinge (`LaptopBase::lid_uniform`) and takes it off again.

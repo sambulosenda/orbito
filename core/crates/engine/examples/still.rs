@@ -461,6 +461,14 @@ fn main() {
         }]);
         times = vec![1.97, 1.983, 1.99, 2.0, 2.01, 2.017];
     }
+    // BAKED=<pack folder>: a baked room (stagebake/) in place of the procedural desk.
+    if let Ok(dir) = std::env::var("BAKED") {
+        // NO_ROOM_LIGHT=1 keeps the studio's light on the device, to compare.
+        let height = engine.config().height;
+        let mut room = engine::baked::load(std::path::Path::new(&dir), height).unwrap();
+        if std::env::var("NO_ROOM_LIGHT").is_ok() { room.env = None; }
+        engine.set_baked_stage(Some(room));
+    }
     let input = engine.texture_from_rgba(sw, sh, &img);
     let view = input.create_view(&Default::default());
     // BENCH=frames: how long that many frames take, a 60th of a second apart from the first of

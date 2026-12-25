@@ -101,7 +101,7 @@ final class ProjectDocument: NSDocument {
                 receivedFrom = source
             }
             Task { @MainActor in
-                if await !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved) {
+                if await !model.present(file, from: fileURL, savedIn: fileURL?.deletingLastPathComponent(), named: displayName, unsaved: unsaved, receivedFrom: receivedFrom) {
                     openFailed()
                 }
             }
@@ -123,13 +123,13 @@ final class ProjectDocument: NSDocument {
     /// A duplicate of such a project made before that answer: it asks as the original would.
     var inheritsReceived = false
 
-    /// The files on this Mac, outside the package `package`, that the project as loaded uses
+    /// The files on this Mac, outside the package `package`, that the project as loaded names
     /// (where it found them: by path, relative path, bookmark or Locate…), links resolved, so
     /// neither another package nor a Media folder that links elsewhere counts as inside. A save
     /// would copy these in, and they'd leave with the project if it's sent on.
     private func filesOutside(_ package: URL) -> [URL] {
         var seen = Set<String>()
-        return (model.projectFile(savedIn: nil)?.filesInUse ?? []).map(\.standardizedFileURL).filter {
+        return model.filesNamed.map(\.standardizedFileURL).filter {
             seen.insert($0.path).inserted && !keepOutside.contains($0.path)
                 && !ProjectPackage.isInside($0, package: package) && ProjectPackage.isEmbeddable($0)
         }

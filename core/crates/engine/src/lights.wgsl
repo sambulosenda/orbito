@@ -467,6 +467,13 @@ fn fs_hand_lit(in: VOut) -> @location(0) vec4<f32> {
     return vec4<f32>(shoulder(base * mix(1.0, lit.kept, 0.45) * mix(1.0, ls.more.z, 0.85) + own), 1.0);
 }
 
+// What the lamps add to a desk, rolled off towards white. The desk itself is as it is without them.
+fn ls_add(own: vec3<f32>, added: vec3<f32>) -> vec3<f32> {
+    return own + shoulder(own + added) - shoulder(own);
+}
+
+// The desk has its key light's shadows (from its own window or lamp) in `stage_color`, so real
+// shadows (`kept`), cast from the studio's light, are not laid over them.
 @fragment
 fn fs_stage_lit(in: StageOut) -> @location(0) vec4<f32> {
     let base = stage_color(in).rgb;
@@ -474,5 +481,17 @@ fn fs_stage_lit(in: StageOut) -> @location(0) vec4<f32> {
     let n = normalize(in.normal);
     let lit = ls_light(in.world, n, n, v, 0.5, vec3<f32>(0.03), 0.0, in.pos.xy, 28);
     let extra = max(max(lit.diffuse.r, lit.diffuse.g), lit.diffuse.b);
-    return vec4<f32>(shoulder(base * (vec3<f32>(lit.kept * ls.more.z) + lit.diffuse) + lit.diffuse * ls.more.y / (1.0 + extra) + lit.shine * 0.5), 1.0);
+    return vec4<f32>(ls_add(base * ls.more.z, base * lit.diffuse + lit.diffuse * ls.more.y / (1.0 + extra) + lit.shine * 0.5), 1.0);
+}
+
+// A baked room has its own key light's shadows in it (or draws them), so real shadows (`kept`)
+// take nothing more from it: the lamps are added.
+@fragment
+fn fs_baked_lit(in: StageOut) -> @location(0) vec4<f32> {
+    let base = baked_color(in).rgb;
+    let v = normalize(g.cam_pos.xyz - in.world);
+    let n = normalize(in.normal);
+    let lit = ls_light(in.world, n, n, v, 0.5, vec3<f32>(0.03), 0.0, in.pos.xy, 28);
+    let extra = max(max(lit.diffuse.r, lit.diffuse.g), lit.diffuse.b);
+    return vec4<f32>(ls_add(base * ls.more.z, base * lit.diffuse + lit.diffuse * ls.more.y / (1.0 + extra) + lit.shine * 0.5), 1.0);
 }

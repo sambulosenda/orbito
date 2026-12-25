@@ -766,8 +766,8 @@ extension AgentBridge {
                 if hold == false, !Hands.canOnlyPoint(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_hold false (only a pointing hand) is for a 3D phone or iPad.")
                 }
-                if touch == true || types?.isEmpty == false, !Hands.opensLid(model.style) {
-                    throw Refusal("BAD_REQUEST", "hand_touch_screen and hand_types are for a hand on a 3D laptop.")
+                if touch == true || types?.isEmpty == false, !Hands.opensLid(model.style) || model.style.hand == 0 {
+                    throw Refusal("BAD_REQUEST", "hand_touch_screen and hand_types are for a hand on a 3D laptop: give it one with `hand`.")
                 }
                 if both == true, !Hands.canBeInBoth(model.style) {
                     throw Refusal("BAD_REQUEST", "hand_both (two hands) is for a 3D iPhone Duo.")
@@ -1082,7 +1082,12 @@ extension AgentBridge {
             var look = LightLook(model.style)
             do { try look.apply(args) } catch let wrong as LightLook.Wrong { throw Refusal("BAD_LIGHT", wrong.message) }
             parts.append("Lights")
-            changes.append { look.put(on: &model.style) }
+            // On the lights as they are by then: a template or look in this call may bring its own.
+            changes.append {
+                var look = LightLook(model.style)
+                try? look.apply(args)
+                look.put(on: &model.style)
+            }
         }
         // On-screen UI chrome (iOS status bar, macOS browser frame, menu bar, dock, desktop padding).
         let chromeKeys = ["status_bar", "status_bar_time", "browser_frame", "browser_url", "menu_bar", "dock",
@@ -1227,6 +1232,7 @@ extension AgentBridge {
             parts.append("Stage")
             changes.append {
                 model.style.stage = stage
+                model.style.stageRoom = true
                 if stage != .none { model.scene = nil }
             }
         }
@@ -1266,6 +1272,10 @@ extension AgentBridge {
                 model.scene = next
                 if model.style.stage != .none { model.style.stage = .none }
             }
+        }
+        if let room = args["stage_room"] as? Bool {
+            parts.append("Desk Room")
+            changes.append { model.style.stageRoom = room }
         }
         if let props = args["stage_props"] as? Bool {
             parts.append("Desk Props")
@@ -1334,6 +1344,7 @@ extension AgentBridge {
         }
         if model.style.stage != .none {
             r["stage"] = model.style.stage.id
+            r["stage_room"] = model.style.stageRoom
             r["stage_props"] = model.style.stageProps
             r["stage_mood"] = model.style.stageMood.id
             r["stage_prop_mask"] = Int(model.style.stagePropMask)

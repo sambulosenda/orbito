@@ -111,6 +111,14 @@ impl CompanionStand {
             scale_milli: (scale * 1000.0).round() as i32,
         }
     }
+
+    /// Its round base on the desk.
+    pub(crate) fn contact(&self) -> Contact {
+        let (turn, scale) = ((self.yaw_tenth_deg as f32 / 10.0).to_radians(), self.scale_milli as f32 / 1000.0);
+        let back = -0.18 * scale;
+        let at = Vec3::new(self.x_milli as f32 / 1000.0 + back * turn.sin(), 0.0, self.z_milli as f32 / 1000.0 + back * turn.cos());
+        Contact::disc(at, 0.42 * scale)
+    }
 }
 
 /// Which workspace prop arrangement fits the active device.
@@ -242,14 +250,14 @@ const LAMP_AIM: Vec3 = Vec3::new(0.95, 0.0, 0.90);
 /// Builds the 3D stage geometry (`with_mat`: drops the tabletop by `MAT_HEIGHT` and lays the
 /// bevelled desk mat on top so `y = 0` is always the exact surface the device rests on).
 /// `prop_mask` selects individual studio prop groups (`PROP_ALL` for everything); `primary_x`
-/// shifts center desktop peripherals/cable horizontally in multi-device setups; `companion`
+/// shifts center desktop peripherals/cable horizontally in multi-device setups; `companions`
 /// docks an extra portrait phone on its own machined MagSafe stand on the same desk.
-pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, companion: Option<CompanionStand>) -> Mesh {
-    build_lit(with_mat, props, prop_mask, primary_x, companion).0
+pub fn build(with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, companions: &[CompanionStand]) -> Mesh {
+    build_lit(with_mat, props, prop_mask, primary_x, companions).0
 }
 
 pub(crate) fn build_lit(
-    with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, companion: Option<CompanionStand>,
+    with_mat: bool, props: PropLayout, prop_mask: u32, primary_x: f32, companions: &[CompanionStand],
 ) -> (Mesh, Lighting) {
     let mut lighting = Lighting::default();
     let mut mesh = Mesh { vertices: Vec::new(), indices: Vec::new() };
@@ -371,16 +379,25 @@ pub(crate) fn build_lit(
     let at = |x, z| Vec3::new(x, surface_y(x, z, with_mat, mat_half_w), z);
     if props != PropLayout::None {
         // Both rear bases clear the back seam of the mat, including the wider laptop set.
-        let (mut lamp, mut pot, scale, cup, cup_scale) = match props {
+        let (mut lamp, mut pot, scale, mut cup, cup_scale) = match props {
             PropLayout::Laptop | PropLayout::Laptop16 => (at(-2.46, -1.35), at(2.50, -1.39), 1.06, at(-2.26, -0.18), 1.18),
             PropLayout::PhoneStand => (at(-2.02, -1.32), at(2.08, -1.32), 0.96, at(-1.46, -0.04), 1.12),
             _ => (at(-2.22, -1.32), at(2.52, -1.36), 1.0, at(-1.76, 0.04), 1.0),
         };
         // Keep foliage clear of the companion's silhouette on the phone close-up,
         // and make room for the left-shifted main display under the lamp.
-        if let Some(c) = companion {
+        for c in companions {
             pot.x = pot.x.max(c.x_milli as f32 / 1000.0 + 1.85);
+        }
+        // A phone moved left for a laptop beside it takes the lamp and cup along: they'd stand
+        // between the two. (So does a laptop, whose base the cup stands right by.)
+        let phone = props == PropLayout::PhoneStand;
+        if !companions.is_empty() || phone {
             lamp.x += primary_x.min(0.0);
+        }
+        if phone || (!companions.is_empty() && laptop) {
+            // (Onto the bare desk, once it's past the mat.)
+            cup = at(cup.x + primary_x.min(0.0), cup.z);
         }
         if show_lamp {
             add_architectural_lamp(&mut mesh, lamp, scale);
@@ -399,7 +416,6 @@ pub(crate) fn build_lit(
         if show_periph && props != PropLayout::Decor {
             add_ceramic_cup(&mut mesh, cup, cup_scale);
             lighting.contacts[2] = Contact::disc(cup, 0.215 * cup_scale);
-            let phone = props == PropLayout::PhoneStand;
             if phone {
                 let base = at(primary_x, 0.0);
                 add_magsafe_stand_at(&mut mesh, base, MAGSAFE_LIFT + 1.0, 0.0, 1.0);
@@ -409,7 +425,7 @@ pub(crate) fn build_lit(
                 lighting.contacts[3] = keyboard::add(&mut mesh, keyboard, props);
                 add_display_cable(&mut mesh, primary_x, props);
             }
-            if !phone && (!laptop || companion.is_none()) {
+            if !phone && (!laptop || companions.is_empty()) {
                 let half = keyboard::trackpad_half_width(props);
                 let pad = if laptop {
                     at(1.89 + half, 0.22)
@@ -419,7 +435,7 @@ pub(crate) fn build_lit(
                 };
                 lighting.contacts[4] = keyboard::add_trackpad(&mut mesh, pad, props);
             }
-            if !laptop && companion.is_none() {
+            if !laptop && companions.is_empty() {
                 let (book, size) = if phone { (at(1.48, -0.04), 1.02) } else { (at(1.76, 0.02), 1.0) };
                 add_notebook_and_pen(&mut mesh, book, size);
                 lighting.contacts[5] = Contact::new(book, Vec2::new(0.28, 0.38) * size, BOOK_ANGLE, 0.012, 1.0);
@@ -427,9 +443,9 @@ pub(crate) fn build_lit(
         }
     }
 
-    // Companion portrait phone MagSafe stand on paired multi-device desks (e.g. Ecosystem Desk).
+    // A MagSafe stand under each companion phone on multi-device desks (e.g. Ecosystem Desk).
     if show_periph {
-        if let Some(c) = companion {
+        for (n, c) in companions.iter().enumerate() {
             let cx = c.x_milli as f32 / 1000.0;
             let cz = c.z_milli as f32 / 1000.0;
             let sy = surface_y(cx, cz, with_mat, mat_half_w);
@@ -439,7 +455,9 @@ pub(crate) fn build_lit(
             let base = Vec3::new(cx, sy, cz);
             add_magsafe_stand_at(&mut mesh, base, puck_y, yaw, scale);
             let offset = Mat4::from_rotation_y(yaw).transform_vector3(-Vec3::Z * 0.18 * scale);
-            lighting.contacts[6] = Contact::disc(base + offset, 0.42 * scale);
+            if n == 0 {
+                lighting.contacts[6] = Contact::disc(base + offset, 0.42 * scale);
+            }
         }
     }
 
@@ -1329,7 +1347,7 @@ mod tests {
     fn stage_resting_surface_sits_at_zero() {
         for with_mat in [false, true] {
             for props in [PropLayout::None, PropLayout::Decor, PropLayout::Desktop, PropLayout::DesktopXdr, PropLayout::DesktopImac, PropLayout::Laptop, PropLayout::Laptop16, PropLayout::PhoneStand] {
-                let m = build(with_mat, props, PROP_ALL, 0.0, None);
+                let m = build(with_mat, props, PROP_ALL, 0.0, &[]);
                 assert!(!m.vertices.is_empty());
                 assert!(m.vertices.iter().all(|v| v.pos.iter().chain(&v.normal).chain(&v.uv).all(|x| x.is_finite())),
                         "invalid vertex in {props:?}");
@@ -1357,7 +1375,7 @@ mod tests {
     #[test]
     fn laptop_pad_stays_on_the_mat_and_clears_the_base() {
         for props in [PropLayout::Laptop, PropLayout::Laptop16] {
-            let (mesh, lit) = build_lit(true, props, PROP_PERIPHERALS, 0.0, None);
+            let (mesh, lit) = build_lit(true, props, PROP_PERIPHERALS, 0.0, &[]);
             let [x, _, half, _] = lit.contacts[4].bounds;
             let edge = mesh.vertices.iter().filter(|v| v.material == STAGE_MAT)
                 .map(|v| v.pos[0]).fold(0.0, f32::max);
@@ -1381,10 +1399,10 @@ mod tests {
     #[test]
     fn desk_lighting_follows_the_prop_mask_and_layout() {
         for props in [PropLayout::Desktop, PropLayout::PhoneStand, PropLayout::Laptop] {
-            let (_, empty) = build_lit(true, props, 0, 0.0, None);
+            let (_, empty) = build_lit(true, props, 0, 0.0, &[]);
             assert_eq!(empty.lamp, [0.0; 4]);
             assert!(empty.contacts.iter().all(|c| c.shape[3] == 0.0));
-            let (mesh, lit) = build_lit(true, props, PROP_LAMP | PROP_PLANT, 0.0, None);
+            let (mesh, lit) = build_lit(true, props, PROP_LAMP | PROP_PLANT, 0.0, &[]);
             let bulb = Vec3::from_slice(&lit.lamp);
             assert!(mesh.vertices.iter().any(|v| v.material == STAGE_LAMP_GLOW && Vec3::from(v.pos).distance(bulb) < 0.04));
             for c in &lit.contacts[..2] {
@@ -1394,7 +1412,7 @@ mod tests {
             assert!(lit.contacts[2..].iter().all(|c| c.shape[3] == 0.0));
         }
         let dock = CompanionStand::new(1.60, 0.28, 0.72, -18.0, 0.56);
-        let (_, pair) = build_lit(true, PropLayout::Desktop, PROP_ALL, -0.30, Some(dock));
+        let (_, pair) = build_lit(true, PropLayout::Desktop, PROP_ALL, -0.30, &[dock]);
         assert_eq!(pair.contacts[5].shape[3], 0.0); // no notebook under the phone
         assert!(pair.contacts[6].shape[3] > 0.0);
         assert!(pair.contacts[1].bounds[0] > 3.0);
@@ -1402,8 +1420,23 @@ mod tests {
     }
 
     #[test]
+    fn a_cup_moved_off_the_mat_stands_on_the_desk() {
+        let dock = CompanionStand::new(1.60, 0.28, 0.72, -18.0, 0.56);
+        let bottom = |primary_x: f32| {
+            let (_, lit) = build_lit(true, PropLayout::Laptop, PROP_ALL, primary_x, &[dock]);
+            let c = lit.contacts[2];
+            (c.bounds[0], build(true, PropLayout::Laptop, PROP_ALL, primary_x, &[dock]).vertices.iter()
+                .filter(|v| (v.pos[0] - c.bounds[0]).abs() < 0.1 && (v.pos[2] - c.bounds[1]).abs() < 0.1 && v.normal[1] < -0.5)
+                .map(|v| v.pos[1]).fold(f32::INFINITY, f32::min))
+        };
+        let (on, off) = (bottom(-0.3), bottom(-2.0));
+        assert!((on.0 - off.0 - 1.7).abs() < 1e-3);
+        assert!((on.1 - off.1 - MAT_HEIGHT).abs() < 1e-3, "{on:?} {off:?}");
+    }
+
+    #[test]
     fn magsafe_stand_stem_meets_hinge_knuckle() {
-        let m = build(false, PropLayout::PhoneStand, PROP_ALL, 0.0, None);
+        let m = build(false, PropLayout::PhoneStand, PROP_ALL, 0.0, &[]);
         let puck_y = MAGSAFE_LIFT + 1.00;
         let knuckle_z = -0.147;
         let near_joint = m.vertices.iter().any(|v| {
@@ -1416,17 +1449,17 @@ mod tests {
 
     #[test]
     fn studio_props_include_lamp_planter_and_art_and_respect_mask() {
-        let m = build(true, PropLayout::Desktop, PROP_ALL, 0.0, None);
+        let m = build(true, PropLayout::Desktop, PROP_ALL, 0.0, &[]);
         assert!(m.vertices.iter().any(|v| (v.material - STAGE_LAMP_GLOW).abs() < 0.1));
         assert!(m.vertices.iter().any(|v| (v.material - STAGE_FOLIAGE).abs() < 0.1));
         assert!(m.vertices.iter().any(|v| (v.material - STAGE_ART).abs() < 0.1));
         assert!(m.vertices.iter().any(|v| (v.material - STAGE_SHELF).abs() < 0.1));
 
-        let no_lamp = build(true, PropLayout::Desktop, PROP_ALL & !PROP_LAMP, 0.0, None);
+        let no_lamp = build(true, PropLayout::Desktop, PROP_ALL & !PROP_LAMP, 0.0, &[]);
         assert!(!no_lamp.vertices.iter().any(|v| (v.material - STAGE_LAMP_GLOW).abs() < 0.1));
         assert!(no_lamp.vertices.iter().any(|v| (v.material - STAGE_FOLIAGE).abs() < 0.1));
 
-        let paired = build(true, PropLayout::Desktop, PROP_ALL, -0.30, Some(CompanionStand::new(1.60, 0.28, 0.72, -18.0, 0.56)));
+        let paired = build(true, PropLayout::Desktop, PROP_ALL, -0.30, &[CompanionStand::new(1.60, 0.28, 0.72, -18.0, 0.56)]);
         assert!(paired.vertices.iter().any(|v| (v.material - STAGE_METAL).abs() < 0.1 && v.pos[0] > 1.2));
     }
 }

@@ -348,12 +348,14 @@ public enum ExportError: Error, CustomStringConvertible {
     case pixelBuffer(String)
     /// An extra device's recording can't be read (moved or deleted): the message names it.
     case deviceTrack(String)
+    /// The desk's photoreal room isn't here and couldn't be downloaded: the message says what to do.
+    case room(String)
     case cancelled
 
     public var description: String {
         switch self {
         case .cancelled: return "cancelled"
-        case .deviceTrack(let m): return m
+        case .deviceTrack(let m), .room(let m): return m
         case .noVideoTrack: return "input has no video track"
         case .reader(let m): return "reader: \(m)"
         case .writer(let m): return "writer: \(m)"
@@ -401,6 +403,13 @@ public final class Exporter: @unchecked Sendable {
             ? try await AudioMixBuilder.build(recording: recording, start: start, seconds: seconds, settings: options.audio,
                                               lead: timing.lead, tail: timing.tail)
             : nil
+        func job(_ output: URL) -> Job {
+            Job(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
+                timing: timing, output: output, options: options,
+                progress: progress, audio: audio, backgroundVideo: backgroundVideo, outerScreen: scene.outerScreen,
+                playback: scene.playback)
+        }
+        try await job(output).fetchRoom { try self.checkCancelled() }
         return try await Task.detached(priority: .userInitiated) {
             // The file is written in a scratch folder and moved to `output` once it is complete:
             // a failed or stopped export leaves nothing behind, and a file already at `output`
@@ -413,10 +422,7 @@ public final class Exporter: @unchecked Sendable {
                 throw ExportError.writer(error.localizedDescription)
             }
             defer { try? FileManager.default.removeItem(at: scratch) }
-            let job = Job(media: media, extraMedia: extraMedia, background: background, start: start, seconds: seconds,
-                          timing: timing, output: scratch.appendingPathComponent(output.lastPathComponent), options: options,
-                          progress: progress, audio: audio, backgroundVideo: backgroundVideo, outerScreen: scene.outerScreen,
-                          playback: scene.playback)
+            let job = job(scratch.appendingPathComponent(output.lastPathComponent))
             let stats: ExportStats
             switch kind {
             case .mp4: stats = try self.writeMovie(job)
@@ -596,7 +602,31 @@ public final class Exporter: @unchecked Sendable {
             }
         }
 
-        func renderer(width: Int, height: Int, tenBit: Bool = false) throws -> FrameRenderer {
+        /// Downloads the photoreal room the desk is in, if it isn't here: the video is never
+        /// drawn with another desk in its place. `stopped` throws once the export is stopped.
+        func fetchRoom(_ stopped: @escaping @Sendable () throws -> Void = {}) async throws {
+            guard playback == nil, Rooms.mayMiss(options.style) else { return }
+            // Which room depends on the devices, which the renderer knows: a small one is asked.
+            guard let room = try renderer(width: 64, height: 64, anyDesk: true).missingRoom() else { return }
+            do {
+                try await withThrowingTaskGroup(of: Void.self) { group in
+                    group.addTask { try await Rooms.fetch(room) }
+                    group.addTask {
+                        while true {
+                            try stopped()
+                            try await Task.sleep(for: .milliseconds(200))
+                        }
+                    }
+                    try await group.next()
+                    group.cancelAll()
+                }
+            } catch let missing as Rooms.Unavailable {
+                throw ExportError.room(missing.description)
+            }
+        }
+
+        /// `anyDesk`: with the drawn desk if the room isn't here, only to ask about the scene.
+        func renderer(width: Int, height: Int, tenBit: Bool = false, anyDesk: Bool = false) throws -> FrameRenderer {
             DeviceModels.configure()
             var settings = defaultRenderSettings(width: UInt32(width), height: UInt32(height), screenAspect: media.displayAspect)
             settings.inputQuarterTurns = media.quarterTurns
@@ -695,6 +725,9 @@ public final class Exporter: @unchecked Sendable {
             renderer.setTouches(tracks: options.touches.tracks, offset: origin, indicatorRadius: options.touches.indicatorRadius)
             renderer.setPointer(path: options.touches.pointer?.path, height: options.touches.pointer?.drawnHeight ?? 0)
             renderer.setScroll(track: options.touches.pointer?.scroll)
+            if !anyDesk, playback == nil, let room = renderer.missingRoom() {
+                throw ExportError.room("This desk's room (\(room)) can't be read. Delete it from \(Rooms.folder.path) and try again, or turn off Photoreal Room in the Scene inspector's Desk Stage.")
+            }
             return renderer
         }
     }
@@ -975,6 +1008,7 @@ public final class FrameStills: @unchecked Sendable {
                            seconds: scene.seconds, timing: scene.timing, output: URL(fileURLWithPath: "/dev/null"),
                            options: options, progress: nil, audio: nil, backgroundVideo: scene.backgroundVideo, outerScreen: scene.outerScreen,
                            playback: scene.playback)
+        try await job.fetchRoom()
     }
 
     /// The frames at `times` (seconds of the output, the cards included), each `width` × `height`.

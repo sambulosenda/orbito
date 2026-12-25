@@ -27,7 +27,7 @@ brew install --cask sambulosenda/tap/bezelcut
 - `app/` — SwiftPM package (`DemoAnimator`):
   - `Sources/AnimatorKit` — media decoding, preview controller, exporter, tap/activity/privacy detection, captions, project packages (`.orbito`), simulator/device/window recording, `AgentLink` Unix socket IPC
   - `Sources/DemoAnimatorApp` — SwiftUI macOS document-based editor, timeline, director, live agent bridge, Notes (Claude Code)
-  - `Sources/orbito-mcp` (`bezelcut-mcp`) — stdio MCP server with 37 tools
+  - `Sources/orbito-mcp` (`bezelcut-mcp`) — stdio MCP server with 38 tools
   - `Sources/demo-animator-cli` — headless render CLI
   - `Tests/` — unit and integration test suites
 - `site/` — Astro website and Cloudflare Worker (`bezelcut.com` + `orbitostudio.app` redirect)

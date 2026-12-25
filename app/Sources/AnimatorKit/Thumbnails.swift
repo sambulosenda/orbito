@@ -29,6 +29,22 @@ public final class ThumbnailRenderer {
 
     /// Sets the image shown on the phone screen (a video frame, or a placeholder) and the look.
     public func configure(poster: CGImage?, palette: [Rgb], style: Style) {
+        use(try? FrameRenderer(settings: settings(poster: poster, palette: palette, style: style)))
+    }
+
+    /// The same without holding up the window: for a desk, whose room takes a while to read.
+    public func configureAside(poster: CGImage?, palette: [Rgb], style: Style) async {
+        let settings = settings(poster: poster, palette: palette, style: style)
+        use(await Task.detached(priority: .utility) { try? FrameRenderer(settings: settings) }.value)
+    }
+
+    private func use(_ made: FrameRenderer?) {
+        renderer = made
+        cache.removeAll()
+        generation += 1
+    }
+
+    private func settings(poster: CGImage?, palette: [Rgb], style: Style) -> RenderSettings {
         let screen = poster ?? Self.placeholderScreen()
         input = makeIOSurfaceBuffer(from: screen)
         DeviceModels.configure()
@@ -43,9 +59,7 @@ public final class ThumbnailRenderer {
         settings.style = style
         // A picture of the look or the motion: a laptop opening from shut would still be shut in it.
         settings.style.lidIntro = false
-        renderer = try? FrameRenderer(settings: settings)
-        cache.removeAll()
-        generation += 1
+        return settings
     }
 
     public func image(_ preset: MotionPreset, at t: Double, cached: Bool = true) -> CGImage? {

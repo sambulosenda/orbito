@@ -448,6 +448,12 @@ extension AppModel {
         screenChrome = s.screenChrome
         scene = s.scene
         style = s.style
+        // Undone, the last template has nothing on the device to take off again.
+        if let last = lastTemplate, (style.hand, style.handPointer) != (last.after.hand, last.after.handPointer) || style.clay != last.after.clay {
+            (lastTemplate, undoneTemplate) = (nil, last)
+        } else if lastTemplate == nil, let undone = undoneTemplate, style == undone.after {
+            lastTemplate = undone
+        }
         audio = s.audio
         titles = s.titles
         callouts = s.callouts
@@ -521,6 +527,7 @@ extension AppModel {
         documentLog.info("load media \(url.lastPathComponent, privacy: .public)")
         // Scans of the recording being replaced stop here.
         cancelActivity()
+        (lastTemplate, undoneTemplate) = (nil, nil)
         hasRecoveredChanges = false
         projectURL = nil
         savedSnapshot = nil

@@ -1005,6 +1005,7 @@ enum ShotScript {
             await wait(0.5)
             while case .running = model.exportState { await wait(0.1) }
             print("exported: \(model.exportedFiles.map(\.lastPathComponent))")
+            if case .failed(let why) = model.exportState { print("export failed: \(why)") }
             fflush(stdout)
             NSApp.terminate(nil)
             return
@@ -1058,6 +1059,33 @@ enum ShotScript {
                 CGImageDestinationAddImage(dest, image, nil)
                 CGImageDestinationFinalize(dest)
             }
+            // DEMO_ANIMATOR_SECOND=<video>: a second device beside it, and whether the pair is
+            // arranged again for another shape until it's moved by hand.
+            if let second = env["DEMO_ANIMATOR_SECOND"] {
+                model.addDeviceTracks([URL(fileURLWithPath: second)])
+                for _ in 0..<100 where model.preview.extraMediaAspects.isEmpty { await wait(0.1) }
+                await wait(1.0)
+                model.preview.pause()
+                func spots() -> String { String(format: "%.2f,%.2f x%.2f", model.primaryPlacement.posX, model.primaryPlacement.posY, model.primaryPlacement.scale)
+                    + model.deviceTracks.map { String(format: " + %.2f,%.2f x%.2f", $0.posX, $0.posY, $0.scale) }.joined() }
+                let (shape, first) = (model.aspect, spots())
+                model.aspect = shape == .portrait ? .landscape : .portrait
+                await wait(1.0)
+                save("pair-other-shape")
+                let other = spots()
+                model.aspect = shape
+                await wait(1.0)
+                save("pair")
+                print("pair: \(first) -> other shape \(other) -> back \(spots())")
+                let kept = model.primaryPlacement
+                model.primaryPlacement.posX -= 0.1
+                let moved = spots()
+                model.aspect = shape == .portrait ? .landscape : .portrait
+                print("pair moved by hand: \(moved) -> other shape \(spots())")
+                model.aspect = shape
+                model.primaryPlacement = kept
+                await wait(1.0)
+            }
             // Resting the pointer on a card: the canvas shows the template, the project doesn't change,
             // and leaving puts the canvas back.
             if let headline = Template.all.first(where: { $0.name == "Headline" }) {
@@ -1077,13 +1105,18 @@ enum ShotScript {
                 let back = await centre()
                 print(String(format: "preview: device centre %.2f -> %.2f while previewing -> %.2f after; project unchanged: %@", rest, shown, back, "\(untouched && model.snapshot == project)"))
             }
-            for template in Template.all {
+            // DEMO_ANIMATOR_ONLY=<words>: only the templates with that in their name.
+            for template in Template.all where env["DEMO_ANIMATOR_ONLY"].map({ template.name.contains($0) }) ?? true {
                 let before = (model.motion, model.titles.count, model.shots.count, model.style.deviceX, model.cards.intro)
                 let was = model.snapshot
                 model.apply(template, cardName: "Bezelcut")
                 await wait(1.2)
                 let length = model.preview.trimEnd - model.preview.trimStart
-                for (label, t) in [("a", 2.2), ("b", length * 0.5), ("c", length - 1.4)] {
+                // (A desk's five cuts, each in its middle.)
+                let times = template.choreography == nil ? [("a", 2.2), ("b", length * 0.5), ("c", length - 1.4)]
+                    : [("a", length * 0.1), ("b", length * 0.35), ("c", length * 0.6), ("d", length * 0.8), ("e", length * 0.96)]
+                model.preview.pause() // (played on, the last one would be of the start again)
+                for (label, t) in times {
                     model.preview.seek(to: model.preview.trimStart + t)
                     await wait(0.8)
                     save("\(template.name)-\(label)")

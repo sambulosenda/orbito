@@ -107,4 +107,14 @@ final class TypingTests: XCTestCase {
         XCTAssertGreaterThan(try difference(pad, screen), 0.01, "it is on the trackpad still")
         XCTAssertEqual(try runCLI([clip.path, folder.appendingPathComponent("o.png").path, "--type", "hello"]).status, 2)
     }
+
+    /// A file someone else made can say anything: it opens, and at once.
+    func testTypingWithWildNumbersIsReadWithinReason() throws {
+        let wild = #"[{"id":"00000000-0000-4000-8000-000000000001","text":"","start":0,"rate":0,"recorded":[{"t":0,"keys":"","until":1e12},{"t":1e17,"keys":"","until":2e17}]}]"#
+        let typed = try JSONDecoder().decode([TypedText].self, from: Data(wild.utf8))
+        XCTAssertGreaterThanOrEqual(typed[0].rate, TypedText.rates.lowerBound)
+        XCTAssertLessThan(Typing.keys(typed, edits: nil).count, 110_000)
+        let kept = TypedText(text: "hello", start: 2, rate: 9)
+        XCTAssertEqual(try JSONDecoder().decode(TypedText.self, from: JSONEncoder().encode(kept)), kept)
+    }
 }

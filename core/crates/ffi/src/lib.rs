@@ -216,6 +216,9 @@ pub struct Style {
     /// Show studio accessories on the 3D desk (master switch).
     #[uniffi(default = true)]
     pub stage_props: bool,
+    /// The desk is in its photoreal room, where there is one; off, it's the drawn desk.
+    #[uniffi(default = true)]
+    pub stage_room: bool,
     /// Bitmask of individual studio prop groups (`1=peripherals, 2=lamp, 4=plant, 8=wall_art`).
     #[uniffi(default = 15)]
     pub stage_prop_mask: u32,
@@ -1284,6 +1287,7 @@ impl From<Style> for engine::Style {
             camera_lens: s.camera_lens,
             stage: map_stage(s.stage),
             stage_props: s.stage_props,
+            stage_room: s.stage_room,
             stage_prop_mask: s.stage_prop_mask,
             stage_mood: map_stage_mood(s.stage_mood),
             screen_sharpen: if s.screen_sharpen.is_finite() { s.screen_sharpen.clamp(0.0, 1.0) } else { 0.7 },
@@ -1644,6 +1648,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 camera_lens: d.camera_lens,
                 stage: unmap_stage(d.stage),
                 stage_props: d.stage_props,
+                stage_room: d.stage_room,
                 stage_prop_mask: d.stage_prop_mask,
                 stage_mood: unmap_stage_mood(d.stage_mood),
                 screen_sharpen: d.screen_sharpen,
@@ -1737,7 +1742,8 @@ impl FrameRenderer {
         cfg.input_quarter_turns = settings.input_quarter_turns % 4;
         let (cw, ch) = (settings.crop_w.clamp(0.05, 1.0), settings.crop_h.clamp(0.05, 1.0));
         cfg.crop = [settings.crop_x.clamp(0.0, 1.0 - cw), settings.crop_y.clamp(0.0, 1.0 - ch), cw, ch];
-        let engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
+        let mut engine = Engine::new(cfg).map_err(|e| RenderError::Gpu { message: e.to_string() })?;
+        engine.set_baked_source(Some(Arc::new(baked_stage)));
         let renderer = FrameRenderer { engine: Mutex::new(engine), hand: Mutex::new(None) };
         renderer.sync_hand(&mut renderer.engine.lock().unwrap_or_else(|e| e.into_inner()), hand);
         Ok(Arc::new(renderer))
@@ -1751,6 +1757,17 @@ impl FrameRenderer {
         let hand = hand_for(&style, engine.config().screen_aspect);
         engine.set_style(style.into());
         self.sync_hand(&mut engine, hand);
+    }
+
+    /// The photoreal room the desk should be in, when it isn't in the stage folder (the drawn desk
+    /// stands in for it).
+    pub fn missing_room(&self) -> Option<String> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).missing_room().map(Into::into)
+    }
+
+    /// Looks again for a missing room, once it's in the stage folder.
+    pub fn refresh_room(&self) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).refresh_room();
     }
 
     /// Sets touches for ripples and auto-zoom. Track times are seconds of the input video;
@@ -2453,6 +2470,48 @@ mod apple {
             )
         })
     }
+}
+
+static STAGE_FOLDER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);
+
+/// Where baked rooms (`<name>/stage.bin` with its `atlas_N.png`) are found. Set once at launch,
+/// before renderers are made. Without it, or without a room's folder, the desk is the procedural one.
+#[uniffi::export]
+pub fn set_stage_pack_folder(path: String) {
+    *STAGE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()) = Some(path.into());
+}
+
+/// The rooms read for small pictures (thumbnails, drawn a stage after another whenever a project
+/// opens), newest last: about 25 MB each, as many as there are stages.
+static SMALL_ROOMS: Mutex<Vec<(std::path::PathBuf, engine::baked::BakedStage)>> = Mutex::new(Vec::new());
+const SMALL_ROOMS_KEPT: usize = 6;
+
+/// Reads a baked room from the stage folder. Each renderer keeps its own copy on the GPU, so
+/// only the small ones are held here.
+fn baked_stage(name: &str, height: u32) -> Option<engine::baked::BakedStage> {
+    let room = STAGE_FOLDER.lock().unwrap_or_else(|e| e.into_inner()).clone()?.join(name);
+    if !room.join("stage.bin").is_file() {
+        return None;
+    }
+    let small = height <= engine::baked::SMALL;
+    let kept = || SMALL_ROOMS.lock().unwrap_or_else(|e| e.into_inner());
+    if small {
+        let mut kept = kept();
+        if let Some(i) = kept.iter().position(|(p, _)| *p == room) {
+            let hit = kept.remove(i);
+            kept.push(hit.clone());
+            return Some(hit.1);
+        }
+    }
+    let read = engine::baked::load(&room, height).map_err(|e| eprintln!("[baked-stage] {name}: {e}")).ok()?;
+    if small {
+        let mut kept = kept();
+        kept.retain(|(p, _)| *p != room);
+        kept.push((room, read.clone()));
+        let over = kept.len().saturating_sub(SMALL_ROOMS_KEPT);
+        kept.drain(..over);
+    }
+    Some(read)
 }
 
 static DEVICE_FOLDER: Mutex<Option<std::path::PathBuf>> = Mutex::new(None);

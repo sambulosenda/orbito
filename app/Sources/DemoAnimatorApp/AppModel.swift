@@ -85,7 +85,19 @@ final class AppModel {
     var templateImages: [String: CGImage] = [:]
     /// The style before the last template and as it left it (see `styleBeforeTemplate`).
     @ObservationIgnored var lastTemplate: (before: Style, after: Style)?
+    /// The last template while it is undone, for Redo to bring back with it.
+    @ObservationIgnored var undoneTemplate: (before: Style, after: Style)?
+    /// The thumbnails the pass under way has still to draw.
+    @ObservationIgnored var presetStillsLeft: [PresetStill] = []
     @ObservationIgnored var lookPoster: CGImage?
+    @ObservationIgnored var thumbnailsAsked = false
+    /// Drawing the looks and templates, and the stage tiles.
+    @ObservationIgnored var presetStills: [PresetStill] = []
+    @ObservationIgnored var presetStillsTask: Task<Void, Never>?
+    @ObservationIgnored var stageImagesTask: Task<Void, Never>?
+    /// The photoreal room the desk is waiting for (see DeskRoom.swift).
+    var room = DeskRoom.here
+    @ObservationIgnored var roomTask: Task<Void, Never>?
     /// The device under each studio light, for the Scene tab's tiles (see `refreshStudioImages`).
     var studioImages: [Studio: CGImage] = [:]
     @ObservationIgnored var studioImagesKey: String?
@@ -104,6 +116,9 @@ final class AppModel {
     @ObservationIgnored var privacyScan = 0
     var aspect: OutputAspect = .landscape {
         didSet {
+            // Devices still standing as a layout put them are arranged again for the new shape.
+            let rearrange = !restoring && aspect != oldValue ? standingLayout(in: oldValue).map { rearranging($0, from: oldValue) } : nil
+            defer { rearrange?() }
             preview.setAspect(aspect, customSize: customSize)
             // The resting size follows the shape, unless it has been set by hand or by a framing
             // (and not while a project or an undo step is being put back: that brings its own size).
@@ -203,6 +218,10 @@ final class AppModel {
     /// While on, dragging on the preview draws an area to blur.
     var drawingCensor = false
     var crop = CropSettings() { didSet { preview.setCrop(crop) } }
+    /// The code clips this window's movies were filmed from, by movie file name. A movie's page
+    /// never changes (a change films a new movie), so this only grows while the window is open,
+    /// and Undo back to an older movie still finds its page.
+    var codeClips: [String: CodeClip] = [:]
     /// Additional 3D device tracks composited in the same scene.
     var extraTracks: [DeviceTrack] = [] {
         didSet {
@@ -445,13 +464,13 @@ final class AppModel {
         if let template {
             if hoverResume == nil { hoverResume = (preview.time, preview.isPlaying) }
             livePreviewName = template.name
-            var shown = template.style(from: styleBeforeTemplate, aspect: aspect, wideDevice: deviceIsWide)
-            if template.choreography == .ecosystemDesk, hasMultipleDevices {
+            var shown = template.style(from: styleBeforeTemplate, aspect: aspect, wideDevice: deviceIsWide, wideGroup: groupIsWide)
+            var placement = primaryPlacement
+            var rows = deviceTracks.filter { $0.lane == nil }
+            if template.choreography != nil, hasMultipleDevices {
                 // Preview the same physical layout as Apply without retiming the project on hover.
-                var placement = primaryPlacement
-                var rows = deviceTracks.filter { $0.lane == nil }
                 let end = MultiDeviceLayout.ecosystemDesk.apply(primaryDuration: preview.primaryDuration,
-                    primaryStyle: &shown, primaryPlacement: &placement, tracks: &rows)
+                    primaryStyle: &shown, primaryPlacement: &placement, tracks: &rows, frame: frameAspect, primaryAspect: shownAspect)
                 preview.setPrimaryPlacement(placement)
                 preview.setPrimaryVisibleEnd(end)
                 preview.setExtraTracks(extraTracks.map { original in
@@ -471,9 +490,10 @@ final class AppModel {
             Task { await preview.setBackground(choice) }
             preview.setMotion(template.motion)
             preview.setTitles(template.titles(from: liveTitles, aspect: aspect, length: preview.trimEnd - preview.trimStart,
-                                              wideDevice: deviceIsWide), cards: cards)
-            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart, hasCompanion: hasDeskCompanion,
-                                                    computer: deviceIsWide))
+                                              wideDevice: groupIsWide), cards: cards)
+            preview.setCameraShots(template.shots(from: liveShots, length: preview.trimEnd - preview.trimStart,
+                                                  pair: deskPair(style: shown, placement: placement, rows: rows),
+                                                  tall: !groupIsWide && frameAspect > 1, computer: deviceIsWide))
             if preview.reduceMotion { preview.showSettled() } else { preview.seek(to: preview.trimStart); preview.play() }
         } else {
             livePreviewName = nil
@@ -742,6 +762,7 @@ final class AppModel {
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
         preview.describeError = Self.friendly
+        preview.deskChanged = { [weak self] in self?.lookForRoom() }
         preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         reduceMotionWatch = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -868,6 +889,9 @@ final class AppModel {
         captionTask?.cancel()
         directedSummaryTask?.cancel()
         shapeFitTask?.cancel()
+        presetStillsTask?.cancel()
+        stageImagesTask?.cancel()
+        roomTask?.cancel()
         preview.pause()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
@@ -885,6 +909,7 @@ final class AppModel {
     func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL?, recovered: Bool = false, unsaved: Bool = false) {
         // Scans of the recording being replaced stop here, and what they found goes with it.
         cancelActivity()
+        (lastTemplate, undoneTemplate) = (nil, nil)
         loadingProject = true
         // What was unsaved in the window is given up from here (its owner was asked).
         hasRecoveredChanges = false
@@ -1334,7 +1359,7 @@ final class AppModel {
             case .reader(let m): return "Couldn't read this file (\(m)). Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot."
             case .writer(let m): return "Couldn't write the video (\(m)). Check there's free space where you're saving."
             case .pixelBuffer: return "Ran out of video memory. Try a smaller resolution."
-            case .deviceTrack(let m): return m
+            case .deviceTrack(let m), .room(let m): return m
             }
         }
         return "Something went wrong: \(ns.localizedDescription)"
