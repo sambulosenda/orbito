@@ -22,36 +22,44 @@ private func watch(_ owner: AnyObject, read: @escaping @MainActor () -> Void, ch
     }
 }
 
-/// The time, and the length after it: "0:06.15 of 0:15.43".
+/// The time, and the length after it: "0:06.15 of 0:15.43". As on the timeline's ruler, which has
+/// the trimmed ends on it too, or (`output`) of the video as it comes out, as the scrubber has it.
 struct TimeReadout: NSViewRepresentable {
     let preview: PreviewController
+    var output = false
 
-    func makeNSView(context: Context) -> TimeReadoutView { TimeReadoutView(preview: preview) }
+    func makeNSView(context: Context) -> TimeReadoutView { TimeReadoutView(preview: preview, output: output) }
     func updateNSView(_ view: TimeReadoutView, context: Context) {}
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: TimeReadoutView, context: Context) -> CGSize? { nsView.intrinsicContentSize }
 }
 
 final class TimeReadoutView: NSView {
     private let preview: PreviewController
+    private let output: Bool
     private var total = ""
     private static let timeFont = NSFont.monospacedDigitSystemFont(ofSize: 15, weight: .semibold)
     private static let totalFont = NSFont.monospacedDigitSystemFont(ofSize: 11, weight: .regular)
 
-    init(preview: PreviewController) {
+    init(preview: PreviewController, output: Bool = false) {
         self.preview = preview
+        self.output = output
         super.init(frame: .zero)
-        total = formatTime(preview.displayLength)
+        total = formatTime(length)
         setAccessibilityElement(true)
         setAccessibilityRole(.staticText)
         setAccessibilityLabel("Time")
-        watch(self, read: { [weak self] in _ = self?.preview.time; _ = self?.preview.displayLength }, changed: { [weak self] in self?.refresh() })
+        watch(self, read: { [weak self] in _ = self?.time; _ = self?.length }, changed: { [weak self] in self?.refresh() })
     }
 
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("not used") }
 
+    private var length: Double { output ? preview.outputLength : preview.displayLength }
+    /// (The playhead can stand past the trim, where Edit left it.)
+    private var time: Double { output ? min(preview.outputTime(at: preview.time), length) : preview.displayTime(preview.time) }
+
     private func refresh() {
-        let now = formatTime(preview.displayLength)
+        let now = formatTime(length)
         // The length sets the width (the digits are all one width), and changes only with an edit.
         if now != total {
             total = now
@@ -67,16 +75,16 @@ final class TimeReadoutView: NSView {
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        let time = NSAttributedString(string: formatTime(preview.displayTime(preview.time)), attributes: [.font: Self.timeFont, .foregroundColor: NSColor.labelColor])
+        let now = NSAttributedString(string: formatTime(time), attributes: [.font: Self.timeFont, .foregroundColor: NSColor.labelColor])
         let rest = NSAttributedString(string: "of \(total)", attributes: [.font: Self.totalFont, .foregroundColor: NSColor.secondaryLabelColor])
         // Both on one baseline, the pair centred in the height.
-        let baseline = ((bounds.height - time.size().height) / 2 - Self.timeFont.descender).rounded()
-        time.draw(at: NSPoint(x: 0, y: baseline + Self.timeFont.descender))
-        rest.draw(at: NSPoint(x: time.size().width + 5, y: baseline + Self.totalFont.descender))
+        let baseline = ((bounds.height - now.size().height) / 2 - Self.timeFont.descender).rounded()
+        now.draw(at: NSPoint(x: 0, y: baseline + Self.timeFont.descender))
+        rest.draw(at: NSPoint(x: now.size().width + 5, y: baseline + Self.totalFont.descender))
     }
 
     // Asked for when wanted, so VoiceOver costs nothing while the video plays.
-    override func accessibilityValue() -> Any? { "\(formatTime(preview.displayTime(preview.time))) of \(formatTime(preview.displayLength))" }
+    override func accessibilityValue() -> Any? { "\(formatTime(time)) of \(formatTime(length))" }
 }
 
 /// The playhead along the output (the trimmed video, with its cards): drag (or click) to look

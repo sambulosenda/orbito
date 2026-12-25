@@ -186,7 +186,7 @@ extension AppModel {
     /// it) is filmed again from its page. A project from another Mac only shows its own pictures
     /// that way: one naming a picture on this Mac would put it in a movie, and the movie in the
     /// project, before its owner has been asked (see `ProjectDocument.askAboutCopying`).
-    private func refilmCodeClips(_ file: inout ProjectFile, receivedFrom received: URL?) async {
+    func refilmCodeClips(_ file: inout ProjectFile, receivedFrom received: URL?) async {
         var moved: [String: URL] = [:]
         let clips = file.codeClips ?? []
         let names = Set(clips.map(\.fileName))
