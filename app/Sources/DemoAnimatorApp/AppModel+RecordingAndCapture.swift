@@ -492,7 +492,7 @@ extension AppModel {
         var stills: [String: CGImage] = [:]
         let wide = ThumbnailRenderer(width: 352, height: 198)
         let tall = ThumbnailRenderer(width: 112, height: 198)
-        var desks: [(id: String, tall: Bool, palette: [Rgb], style: Style)] = []
+        var desks: [DeskTemplate] = []
         for template in Template.all {
             // At the shape the template is made for (a wide frame, unless it sets one).
             let shape = template.aspect ?? .landscape
@@ -512,7 +512,7 @@ extension AppModel {
             }
             let palette = colors.map { [$0.0, $0.1] } ?? preview.palette
             if s.stage != .none {
-                desks.append((template.id, shape != .landscape, palette, s))
+                desks.append(DeskTemplate(id: template.id, tall: shape != .landscape, palette: palette, style: s))
                 stills[template.id] = templateImages[template.id]
                 continue
             }
@@ -520,8 +520,16 @@ extension AppModel {
             stills[template.id] = r.image(.static, at: 1, cached: false)
         }
         templateImages = stills
-        // The desks follow one by one: each reads its room, which would hold up the window.
-        let poster = preview.poster
+        deskTemplates = desks
+        drawDeskTemplates()
+    }
+
+    /// Draws the desks among the templates one by one: each reads its room, which would hold up
+    /// the window.
+    func drawDeskTemplates() {
+        let (desks, poster) = (deskTemplates, preview.poster)
+        let wide = ThumbnailRenderer(width: 352, height: 198)
+        let tall = ThumbnailRenderer(width: 112, height: 198)
         deskTemplatesTask?.cancel()
         deskTemplatesTask = Task { [weak self] in
             for d in desks {
@@ -600,6 +608,7 @@ extension AppModel {
         stageImagesTask = Task { [weak self] in
             for stage in Stage.allCases where stage != .none {
                 s.stage = stage
+                s.stageRoom = true
                 s.studio = stage == .oak ? .bright : (stage == .obsidian || stage == .midnight) ? .rim : .soft
                 s.reflection = (stage == .obsidian || stage == .midnight) ? 0.24 : stage == .concrete ? 0.12 : 0
                 s.bloom = (stage == .obsidian || stage == .midnight || stage == .loft) ? 0.26 : stage == .walnut ? 0.22 : 0.16
@@ -796,4 +805,12 @@ enum RecordingSource: Identifiable {
         case .window: return "Window"
         }
     }
+}
+
+/// A desk among the templates, as its thumbnail is drawn.
+struct DeskTemplate {
+    let id: String
+    let tall: Bool
+    let palette: [Rgb]
+    let style: Style
 }

@@ -21,24 +21,20 @@ public enum DeviceModels {
             .first { FileManager.default.fileExists(atPath: $0.path) }
     }()
 
-    /// Baked rooms for the 3D desks (`<name>/stage.bin` and its atlases): the app bundle's
-    /// Resources/Stages, or ~/Library/Application Support/Orbito/Stages (or `ORBITO_STAGES_FOLDER`,
-    /// for a build with no bundle). A desk with no room
-    /// there is drawn the procedural way.
-    public static let stageFolder: URL? = {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Orbito/Stages")
-        let chosen = ProcessInfo.processInfo.environment["ORBITO_STAGES_FOLDER"].map { URL(fileURLWithPath: $0) }
-        return [chosen, Bundle.main.resourceURL?.appendingPathComponent("Stages"), support]
-            .compactMap { $0 }
-            .first { FileManager.default.fileExists(atPath: $0.path) }
+    /// Where the photoreal rooms for the 3D desks are kept (`<name>/stage.bin` and its atlases, see
+    /// `Rooms`): ~/Library/Application Support/Orbito/Stages, a folder for each version of them, or
+    /// `ORBITO_STAGES_FOLDER`. A desk with no room there is drawn the simpler way.
+    static let stageFolder: URL = {
+        if let path = ProcessInfo.processInfo.environment["ORBITO_STAGES_FOLDER"], !path.isEmpty { return URL(fileURLWithPath: path, isDirectory: true) }
+        return FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+            .appendingPathComponent("Orbito/Stages/\(Rooms.version)", isDirectory: true)
     }()
 
     private static let configured: Void = {
         if let folder { setDeviceModelFolder(path: folder.path) }
         AppleModels.prepare()
         Hands.prepare()
-        if let stageFolder { setStagePackFolder(path: stageFolder.path) }
+        setStagePackFolder(path: stageFolder.path)
     }()
 
     /// Tells the renderer where models are. Cheap after the first call.

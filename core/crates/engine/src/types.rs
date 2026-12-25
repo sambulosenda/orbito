@@ -237,6 +237,9 @@ pub struct Style {
     pub stage: stage::Stage,
     /// Show studio accessories on the 3D desk (master switch; individual groups controlled by `stage_prop_mask`).
     pub stage_props: bool,
+    /// The desk is in its photoreal baked room, where there is one. Off: the drawn desk, as every
+    /// project made before the rooms has it.
+    pub stage_room: bool,
     /// Bitmask of individual studio prop groups (`stage::PROP_PERIPHERALS | PROP_LAMP | PROP_PLANT | PROP_WALL_ART`).
     pub stage_prop_mask: u32,
     /// Time-of-day / lighting mood override on any 3D desk (`Auto`, `Daylight`, `GoldenHour`, `Night`).
@@ -462,6 +465,7 @@ impl Default for Style {
             camera_lens: 1.0,
             stage: stage::Stage::None,
             stage_props: true,
+            stage_room: true,
             stage_prop_mask: stage::PROP_ALL,
             stage_mood: stage::StageMood::Auto,
             screen_sharpen: 0.7,

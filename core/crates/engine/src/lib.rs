@@ -1630,7 +1630,7 @@ impl Engine {
     fn wanted_baked(&self) -> Option<&'static str> {
         use stage::{PropLayout, Stage};
         let st = &self.cfg.style;
-        if !self.stage_active() || !st.stage_props || st.stage_prop_mask & stage::PROP_ALL != stage::PROP_ALL || st.stage_mood != stage::StageMood::Auto {
+        if !self.stage_active() || !st.stage_room || !st.stage_props || st.stage_prop_mask & stage::PROP_ALL != stage::PROP_ALL || st.stage_mood != stage::StageMood::Auto {
             return None;
         }
         let alone = self.primary_placement.pos_x.abs() < 1e-3 && !self.extra_devices.iter().any(|d| d.cfg.face_cam.is_none());
@@ -1715,6 +1715,20 @@ impl Engine {
         self.baked_name = None;
         self.baked = None;
         self.sync_baked();
+    }
+
+    /// The baked room the desk should be in, when the source hasn't got it: the drawn desk stands
+    /// in for it.
+    pub fn missing_room(&self) -> Option<&'static str> {
+        self.wanted_baked().filter(|_| self.baked.is_none())
+    }
+
+    /// Asks the source again for a room it didn't have (it has been downloaded since).
+    pub fn refresh_room(&mut self) {
+        if self.missing_room().is_some() {
+            self.baked_name = None;
+            self.sync_stage_mesh();
+        }
     }
 
     fn sync_baked(&mut self) {

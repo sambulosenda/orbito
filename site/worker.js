@@ -10,6 +10,9 @@
 // among the static files.
 
 const DISK_IMAGE = /^\/(?:Bezelcut\.dmg|releases\/[^/]+\.dmg)$/;
+// The photoreal rooms the app downloads the first time a desk needs one, from the bucket too. A
+// version's files never change (stagebake/list_rooms.py).
+const ROOM = /^\/rooms\/\d+\/[a-z]+-[a-z]+\/[a-z0-9_]+\.(?:jpg|hdr|bin)$/;
 
 export default {
   async fetch(request, env) {
@@ -26,7 +29,7 @@ export default {
       headers.set('X-Content-Type-Options', 'nosniff');
       return new Response(file.body, { status: file.status, statusText: file.statusText, headers });
     }
-    if (env.DOWNLOADS && DISK_IMAGE.test(url.pathname)) {
+    if (env.DOWNLOADS && (DISK_IMAGE.test(url.pathname) || ROOM.test(url.pathname))) {
       const stored = await diskImage(request, env.DOWNLOADS, url.pathname.slice(1), head);
       if (stored) return stored;
     }

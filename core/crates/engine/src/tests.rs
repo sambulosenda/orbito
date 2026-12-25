@@ -1012,6 +1012,38 @@ mod focus_tests {
     }
 
     #[test]
+    fn a_room_that_comes_late_takes_the_drawn_desks_place() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };
+        let room = move || baked::BakedStage {
+            mesh: mesh::Mesh { vertices: vec![point(0.0), point(0.5), point(1.0)], indices: vec![0, 1, 2] },
+            size: 4,
+            layers: vec![vec![200; 4 * 4 * 4]],
+            env: None,
+            desk: None,
+        };
+        let mut cfg = EngineConfig::new(64, 64, 0.46);
+        cfg.msaa = 1;
+        cfg.style.stage = stage::Stage::Oak;
+        cfg.style.stage_prop_mask = stage::PROP_ALL;
+        cfg.style.device_size = mesh::DeviceSize::Pro;
+        let Ok(mut engine) = Engine::new(cfg.clone()) else { return };
+        let here = std::sync::Arc::new(AtomicBool::new(false));
+        let look = here.clone();
+        engine.set_baked_source(Some(std::sync::Arc::new(move |_: &str, _| look.load(Ordering::Relaxed).then(&room))));
+        assert_eq!(engine.missing_room(), Some("oak-phone"));
+        engine.refresh_room();
+        assert!(engine.baked.is_none());
+        here.store(true, Ordering::Relaxed);
+        engine.refresh_room();
+        assert!(engine.baked.is_some() && engine.missing_room().is_none());
+        // A project that keeps the drawn desk has no room and misses none.
+        cfg.style.stage_room = false;
+        engine.set_style(cfg.style);
+        assert!(engine.baked.is_none() && engine.missing_room().is_none());
+    }
+
+    #[test]
     fn a_baked_desk_follows_the_devices_on_it() {
         // A room of one triangle, a metre wide, a stand of one and a keyboard of one.
         let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };

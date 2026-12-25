@@ -87,8 +87,12 @@ final class AppModel {
     @ObservationIgnored var lastTemplate: (before: Style, after: Style)?
     @ObservationIgnored var lookPoster: CGImage?
     /// Drawing the desks among the templates, and among the stage tiles.
+    @ObservationIgnored var deskTemplates: [DeskTemplate] = []
     @ObservationIgnored var deskTemplatesTask: Task<Void, Never>?
     @ObservationIgnored var stageImagesTask: Task<Void, Never>?
+    /// The photoreal room the desk is waiting for (see DeskRoom.swift).
+    var room = DeskRoom.here
+    @ObservationIgnored var roomTask: Task<Void, Never>?
     /// The device under each studio light, for the Scene tab's tiles (see `refreshStudioImages`).
     var studioImages: [Studio: CGImage] = [:]
     @ObservationIgnored var studioImagesKey: String?
@@ -753,6 +757,7 @@ final class AppModel {
     init() {
         thumbnails.configure(poster: nil, palette: [], style: style)
         preview.describeError = Self.friendly
+        preview.deskChanged = { [weak self] in self?.lookForRoom() }
         preview.reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
         reduceMotionWatch = NSWorkspace.shared.notificationCenter.addObserver(
             forName: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification, object: nil, queue: .main) { [weak self] _ in
@@ -881,6 +886,7 @@ final class AppModel {
         shapeFitTask?.cancel()
         deskTemplatesTask?.cancel()
         stageImagesTask?.cancel()
+        roomTask?.cancel()
         preview.pause()
         if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
         keyMonitor = nil
@@ -1348,7 +1354,7 @@ final class AppModel {
             case .reader(let m): return "Couldn't read this file (\(m)). Try a MOV or MP4 screen recording, or a PNG, JPEG or HEIC screenshot."
             case .writer(let m): return "Couldn't write the video (\(m)). Check there's free space where you're saving."
             case .pixelBuffer: return "Ran out of video memory. Try a smaller resolution."
-            case .deviceTrack(let m): return m
+            case .deviceTrack(let m), .room(let m): return m
             }
         }
         return "Something went wrong: \(ns.localizedDescription)"

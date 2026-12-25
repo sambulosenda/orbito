@@ -802,6 +802,7 @@ public final class PreviewController {
     public func setPrimaryPlacement(_ placement: PrimaryPlacement) {
         primaryPlacement = placement
         renderer?.setPrimaryPlacement(posX: placement.posX, posY: placement.posY, posZ: placement.posZ, scale: placement.scale)
+        deskChanged?()
         renderCurrent()
     }
 
@@ -881,6 +882,7 @@ public final class PreviewController {
                                      rowStart: track.rowStart(in: extraTracks))
         }
         renderer?.setExtraDevices(devices: configs)
+        deskChanged?()
     }
 
     /// Updates the project's extra device tracks. Existing tracks whose URL hasn't changed keep their
@@ -998,6 +1000,18 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    /// Told whenever what stands on the desk may have changed, for `missingRoom`.
+    @ObservationIgnored public var deskChanged: (() -> Void)?
+
+    /// The photoreal room the desk should be in, when it isn't on this Mac.
+    public var missingRoom: String? { style.stage == .none ? nil : renderer?.missingRoom() }
+
+    /// Puts the desk in its room, once that has been downloaded.
+    public func roomArrived() {
+        renderer?.refreshRoom()
+        renderCurrent()
+    }
+
     /// Live style change: no renderer rebuild, so sliders stay smooth.
     public func setStyle(_ newStyle: Style) {
         let rippleChanged = newStyle.rippleSize != style.rippleSize
@@ -1011,6 +1025,7 @@ public final class PreviewController {
         let foldsChanged = newStyle.deviceSize.isLaptop != style.deviceSize.isLaptop
         style = newStyle
         renderer?.setStyle(style: rendered(newStyle))
+        deskChanged?()
         if foldsChanged { pushFolds() }
         if rippleChanged && !extraTracks.isEmpty { pushExtraDevices() }
         if sideChanged {

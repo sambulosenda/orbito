@@ -102,6 +102,9 @@ else
     echo "==> no release in $RELEASES yet: the page goes up without a download"
 fi
 
+# The rooms the app downloads: there before the app that asks for them is.
+"$REPO_ROOT/scripts/upload-rooms.sh"
+
 cd "$REPO_ROOT/site"
 wrangler deploy
 (cd "$REPO_ROOT/site/redirect" && wrangler deploy)

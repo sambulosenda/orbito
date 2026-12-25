@@ -522,6 +522,7 @@ struct Template: Identifiable {
         s.bgMotionSpeed = 0.8
         s.bgGrain = grain
         s.stage = stage
+        s.stageRoom = true
         s.stageProps = true
         s.stagePropMask = StageProp.allMask
         s.stageMood = .auto

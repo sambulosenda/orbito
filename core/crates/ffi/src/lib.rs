@@ -216,6 +216,9 @@ pub struct Style {
     /// Show studio accessories on the 3D desk (master switch).
     #[uniffi(default = true)]
     pub stage_props: bool,
+    /// The desk is in its photoreal room, where there is one; off, it's the drawn desk.
+    #[uniffi(default = true)]
+    pub stage_room: bool,
     /// Bitmask of individual studio prop groups (`1=peripherals, 2=lamp, 4=plant, 8=wall_art`).
     #[uniffi(default = 15)]
     pub stage_prop_mask: u32,
@@ -1284,6 +1287,7 @@ impl From<Style> for engine::Style {
             camera_lens: s.camera_lens,
             stage: map_stage(s.stage),
             stage_props: s.stage_props,
+            stage_room: s.stage_room,
             stage_prop_mask: s.stage_prop_mask,
             stage_mood: map_stage_mood(s.stage_mood),
             screen_sharpen: if s.screen_sharpen.is_finite() { s.screen_sharpen.clamp(0.0, 1.0) } else { 0.7 },
@@ -1644,6 +1648,7 @@ pub fn default_render_settings(width: u32, height: u32, screen_aspect: f32) -> R
                 camera_lens: d.camera_lens,
                 stage: unmap_stage(d.stage),
                 stage_props: d.stage_props,
+                stage_room: d.stage_room,
                 stage_prop_mask: d.stage_prop_mask,
                 stage_mood: unmap_stage_mood(d.stage_mood),
                 screen_sharpen: d.screen_sharpen,
@@ -1752,6 +1757,17 @@ impl FrameRenderer {
         let hand = hand_for(&style, engine.config().screen_aspect);
         engine.set_style(style.into());
         self.sync_hand(&mut engine, hand);
+    }
+
+    /// The photoreal room the desk should be in, when it isn't in the stage folder (the drawn desk
+    /// stands in for it).
+    pub fn missing_room(&self) -> Option<String> {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).missing_room().map(Into::into)
+    }
+
+    /// Looks again for a missing room, once it's in the stage folder.
+    pub fn refresh_room(&self) {
+        self.engine.lock().unwrap_or_else(|e| e.into_inner()).refresh_room();
     }
 
     /// Sets touches for ripples and auto-zoom. Track times are seconds of the input video;

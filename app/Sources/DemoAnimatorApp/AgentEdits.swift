@@ -1232,6 +1232,7 @@ extension AgentBridge {
             parts.append("Stage")
             changes.append {
                 model.style.stage = stage
+                model.style.stageRoom = true
                 if stage != .none { model.scene = nil }
             }
         }
@@ -1271,6 +1272,10 @@ extension AgentBridge {
                 model.scene = next
                 if model.style.stage != .none { model.style.stage = .none }
             }
+        }
+        if let room = args["stage_room"] as? Bool {
+            parts.append("Desk Room")
+            changes.append { model.style.stageRoom = room }
         }
         if let props = args["stage_props"] as? Bool {
             parts.append("Desk Props")
@@ -1339,6 +1344,7 @@ extension AgentBridge {
         }
         if model.style.stage != .none {
             r["stage"] = model.style.stage.id
+            r["stage_room"] = model.style.stageRoom
             r["stage_props"] = model.style.stageProps
             r["stage_mood"] = model.style.stageMood.id
             r["stage_prop_mask"] = Int(model.style.stagePropMask)

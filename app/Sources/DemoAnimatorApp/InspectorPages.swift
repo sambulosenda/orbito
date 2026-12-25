@@ -945,6 +945,7 @@ struct StageSection: View {
                 set: { next in
                     model.style.stage = next
                     if next != .none {
+                        model.style.stageRoom = true
                         // A desk stage is drawn round the 3D devices: it takes the place of a rendered scene.
                         model.scene = nil
                         if next == .oak { model.style.studio = .bright }
@@ -972,6 +973,7 @@ struct StageSection: View {
                 guard let hovered else { model.previewStyle(nil); return }
                 var look = model.style
                 look.stage = hovered
+                look.stageRoom = true
                 model.previewStyle(look, name: hovered.title)
             })
             if model.style.stage != .none {
@@ -983,8 +985,10 @@ struct StageSection: View {
                 Toggle("Workspace Props", isOn: $model.style.stageProps)
                     .help("Places the architectural desk lamp, botanical planter, wall art, keyboard, trackpad, coffee cup, or MagSafe stand in the studio")
 
-                if DeviceModels.stageFolder != nil {
-                    Text("The desk is photoreal with Auto lighting and every prop on. Anything else uses a simpler drawn desk.")
+                Toggle("Photoreal Room", isOn: $model.style.stageRoom)
+                    .help("Puts the desk in a photoreal room, downloaded the first time it's used. Off, the desk is the simpler drawn one, as in videos made before Bezelcut 1.10")
+                if model.style.stageRoom {
+                    Text("The room needs Auto lighting and every prop on. Anything else uses a simpler drawn desk.")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)

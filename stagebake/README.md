@@ -26,7 +26,12 @@ The app uses them with Auto lighting and every prop on. Otherwise it draws its o
     B="/Applications/Blender.app/Contents/MacOS/Blender -b --factory-startup -P rooms.py --"
     $B look oak-desk look.png 1600 900 64 -14 9 1.1 laptop    # a picture to judge it by (or pair, display)
     $B bake oak-desk out/oak-desk 4096 72                     # about 12 minutes, 8 to 12 GB of memory
-    ./pack.sh out/oak-desk oak-desk                           # into app/Resources/Stages
+    ./pack.sh out/oak-desk oak-desk                           # into rooms/ (not in git)
+
+The app doesn't carry the rooms: it downloads one the first time a desk needs it. After packing, raise
+`version` in `app/Sources/AnimatorKit/RoomFiles.swift` if that version has been released, run
+`python3 list_rooms.py` to put the files' hashes in the app, and `scripts/upload-rooms.sh` (which
+`deploy-site.sh` runs too) to put them where the app looks.
 
 `bake` takes picture names at the end (`env mat desk wall props far`) to make only those. One run a
 picture needs the least memory. Don't build the app at the same time on a 24 GB Mac.
