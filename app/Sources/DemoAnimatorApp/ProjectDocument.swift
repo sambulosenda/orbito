@@ -129,7 +129,8 @@ final class ProjectDocument: NSDocument {
     /// would copy these in, and they'd leave with the project if it's sent on.
     private func filesOutside(_ package: URL) -> [URL] {
         var seen = Set<String>()
-        return (model.projectFile(savedIn: nil)?.filesInUse ?? []).map(\.standardizedFileURL).filter {
+        let used = (model.projectFile(savedIn: nil)?.filesInUse ?? []) + model.codeClipsPlayed.flatMap(\.picturesNamed)
+        return used.map(\.standardizedFileURL).filter {
             seen.insert($0.path).inserted && !keepOutside.contains($0.path)
                 && !ProjectPackage.isInside($0, package: package) && ProjectPackage.isEmbeddable($0)
         }

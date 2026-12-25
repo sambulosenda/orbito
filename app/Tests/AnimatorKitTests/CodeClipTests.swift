@@ -231,6 +231,13 @@ final class CodeClipTests: XCTestCase {
         }
     }
 
+    func testAPictureAControlCouldGoBackToIsNamed() {
+        let cover = CodeClip.Control(id: "cover", type: .image, label: "Cover", defaultValue: .string("/a/default.png"))
+        let c = clip("", controls: [cover], values: ["cover": .string("/b/now.png")])
+        XCTAssertEqual(c.pictures.map(\.path), ["/b/now.png"], "only what it shows is saved with a project")
+        XCTAssertEqual(Set(c.picturesNamed.map(\.path)), ["/a/default.png", "/b/now.png"])
+    }
+
     /// A link would show a picture its owner isn't asked about (`ProjectPackage.isEmbeddable`).
     @MainActor
     func testALinkToAPictureIsntFollowed() async throws {

@@ -273,6 +273,14 @@ public struct CodeClip: Codable, Equatable, Sendable, Identifiable {
         }
     }
 
+    /// Every picture it could show as it is: those, and its image controls' defaults, which one
+    /// put back to its default shows.
+    public var picturesNamed: [URL] {
+        pictures + controls.filter { $0.type == .image }.compactMap { c in
+            c.defaultValue.string.flatMap { $0.isEmpty ? nil : URL(fileURLWithPath: $0) }
+        }
+    }
+
     /// Follows pictures that have moved (`moved`: old path to where the file is now).
     mutating func follow(_ moved: [String: URL]) {
         images = images.mapValues { moved[$0.path] ?? $0 }
