@@ -63,7 +63,7 @@ struct DeskRoomNote: View {
         case .coming(_, let done):
             HStack(spacing: 10) {
                 ProgressView(value: done).progressViewStyle(.circular).controlSize(.small)
-                Text("Downloading this desk's room… A simpler desk is shown until then.").font(.callout)
+                Text("Downloading this desk's room. Showing a simpler desk for now.").font(.callout)
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 8)
@@ -71,7 +71,7 @@ struct DeskRoomNote: View {
             .accessibilityElement(children: .combine)
         case .failed:
             HStack(spacing: 10) {
-                Label("This desk's room couldn't be downloaded, so a simpler desk is shown.", systemImage: "wifi.exclamationmark")
+                Label("Couldn't download this desk's room. Showing a simpler desk.", systemImage: "wifi.exclamationmark")
                     .font(.callout)
                 Button("Try Again") { model.lookForRoom(again: true) }
                     .controlSize(.small)

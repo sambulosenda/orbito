@@ -86,9 +86,10 @@ final class AppModel {
     /// The style before the last template and as it left it (see `styleBeforeTemplate`).
     @ObservationIgnored var lastTemplate: (before: Style, after: Style)?
     @ObservationIgnored var lookPoster: CGImage?
-    /// Drawing the desks among the templates, and among the stage tiles.
-    @ObservationIgnored var deskTemplates: [DeskTemplate] = []
-    @ObservationIgnored var deskTemplatesTask: Task<Void, Never>?
+    @ObservationIgnored var thumbnailsAsked = false
+    /// Drawing the looks and templates, and the stage tiles.
+    @ObservationIgnored var presetStills: [PresetStill] = []
+    @ObservationIgnored var presetStillsTask: Task<Void, Never>?
     @ObservationIgnored var stageImagesTask: Task<Void, Never>?
     /// The photoreal room the desk is waiting for (see DeskRoom.swift).
     var room = DeskRoom.here
@@ -884,7 +885,7 @@ final class AppModel {
         captionTask?.cancel()
         directedSummaryTask?.cancel()
         shapeFitTask?.cancel()
-        deskTemplatesTask?.cancel()
+        presetStillsTask?.cancel()
         stageImagesTask?.cancel()
         roomTask?.cancel()
         preview.pause()
