@@ -11,7 +11,8 @@ struct DeviceTracksView: View {
     let preview: PreviewController
     let scale: TimelineScale
 
-    static let rowHeight: CGFloat = 44
+    /// As thin as the titles' and sounds' rows: a bar shows only its name and length.
+    static let rowHeight = TimelineMetrics.eventRow
 
     static func height(_ model: AppModel) -> CGFloat {
         let n = model.deviceRows.count
