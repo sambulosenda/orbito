@@ -70,6 +70,8 @@ public final class CodeClipRenderer: NSObject, WKNavigationDelegate, WKScriptMes
         defer { try? FileManager.default.removeItem(at: tmp) }
         let still = try await r.film(to: tmp, progress: progress)
         try r.check()
+        // The movie is named by what its pictures show, which must be what was filmed.
+        guard clip.movieURL == out else { throw PageError(messages: ["One of its pictures changed while it was being filmed. Try again."]) }
         try? FileManager.default.removeItem(at: out)
         try FileManager.default.moveItem(at: tmp, to: out)
         try clip.writeSidecar()
@@ -88,8 +90,7 @@ public final class CodeClipRenderer: NSObject, WKNavigationDelegate, WKScriptMes
         var frame = 0
         for t in times.sorted() {
             let target = min(clip.frameCount - 1, max(0, Int((t * clip.fps).rounded(.down))))
-            while frame < target { try await r.step(to: Double(frame) / clip.fps); frame += 1 }
-            try await r.step(to: Double(target) / clip.fps)
+            while frame <= target { try await r.step(to: Double(frame) / clip.fps); frame += 1 }
             images.append(try await r.snapshot())
         }
         try r.check()

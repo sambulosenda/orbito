@@ -324,6 +324,77 @@ final class TemplateTests: XCTestCase {
         XCTAssertNotEqual(two.extraTracks[0].posX, 0)
     }
 
+    func testADevicesClipsKeepTogetherInASequence() async throws {
+        let model = try await project(8)
+        var (a, b, c) = (DeviceTrack(url: try picture("a", 390, 844), duration: 3, start: 0),
+                         DeviceTrack(url: try picture("b", 390, 844), duration: 3, start: 3),
+                         DeviceTrack(url: try picture("c", 390, 844), duration: 4, start: 0))
+        (b.lane, a.name, b.name, c.name) = (a.id, "a", "b", "c")
+        model.extraTracks = [a, b, c]
+        model.applyMultiDeviceLayout(.sequence)
+        XCTAssertEqual(model.extraTracks.map(\.start), [8, 11, 14])
+        XCTAssertEqual(model.extraTracks.map(\.duration), [3, 3, 4])
+        XCTAssertEqual(model.extraTracks.map(\.enter), [.slide, nil, .slide])
+        XCTAssertEqual(model.extraTracks.map(\.leave), [nil, .slide, nil])
+        model.applyMultiDeviceLayout(.sideBySide)
+        XCTAssertEqual(model.extraTracks.map(\.start), [0, 3, 0])
+        // Another shape leaves the times of all of them alone.
+        for i in 0..<2 { model.extraTracks[i].start += 2 }
+        model.aspect = .portrait
+        XCTAssertEqual(model.extraTracks.map(\.start), [2, 5, 0])
+    }
+
+    func testTheLayoutDevicesStandInIsFoundWhateverWasAskedForLast() async throws {
+        let model = try await pair(.sideBySide)
+        model.applyMultiDeviceLayout(.fan)
+        model.undo()
+        XCTAssertEqual(model.standingLayout(in: .landscape), .sideBySide)
+        // On a desk, a size set by hand is the user's.
+        let desk = try await pair(.ecosystemDesk)
+        XCTAssertNotNil(desk.standingLayout(in: .landscape))
+        desk.style.deviceScale *= 0.8
+        XCTAssertNil(desk.standingLayout(in: .landscape))
+    }
+
+    func testATemplateDoneAgainIsStillTheTemplates() async throws {
+        let model = try await project(8)
+        let clay = try XCTUnwrap(Template.all.first { $0.style(from: defaultStyle, aspect: .landscape, wideDevice: false).clay })
+        model.checkpoint()
+        model.apply(clay)
+        XCTAssertTrue(model.style.clay)
+        model.undo()
+        XCTAssertFalse(model.style.clay)
+        model.redo()
+        XCTAssertTrue(model.style.clay)
+        XCTAssertFalse(model.styleBeforeTemplate.clay, "the next template takes it off again")
+    }
+
+    func testChangingACodeClipKeepsTheTrimAndNeverReplacesANewerOne() async throws {
+        let model = try await project(8)
+        func version(_ title: String) throws -> (clip: CodeClip, movie: URL) {
+            var clip = first
+            clip.values = ["title": .string(title)]
+            let movie = folder.appendingPathComponent(clip.fileName)
+            try FileManager.default.copyItem(at: try picture(UUID().uuidString, 390, 844), to: movie)
+            return (clip, movie)
+        }
+        let control = CodeClip.Control(id: "title", type: .text, label: "Title", defaultValue: .string("One"))
+        let first = CodeClip(name: "Card", source: "<p></p>", controls: [control], width: 390, height: 844, scale: 2, duration: 8)
+        let (one, two, three) = (try version("a"), try version("b"), try version("c"))
+        for v in [one, two, three] { model.register(v.clip) }
+        await model.replaceFootageClips([FootageClip(url: one.movie, duration: 8)], keepingEdits: true)
+        model.preview.setTrim(start: 1, end: 5)
+        let changed = await model.changeCodeClip(one.clip, to: two.clip, movie: two.movie)
+        XCTAssertTrue(changed)
+        XCTAssertEqual(model.footage?.clips.map(\.url), [two.movie])
+        XCTAssertEqual(model.preview.trimStart, 1, accuracy: 0.01)
+        XCTAssertEqual(model.preview.trimEnd, 5, accuracy: 0.01)
+        // Filmed from the first, it comes after the second is in: that one stays.
+        let late = await model.changeCodeClip(one.clip, to: three.clip, movie: three.movie)
+        XCTAssertFalse(late)
+        XCTAssertEqual(model.footage?.clips.map(\.url), [two.movie])
+    }
+
     func testANewShapeKeepsWhenADeviceShowsAndItsTurn() async throws {
         let model = try await pair(.angledPair)
         XCTAssertNotNil(model.standingLayout(in: .landscape))

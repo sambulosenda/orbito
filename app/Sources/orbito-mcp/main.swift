@@ -476,7 +476,7 @@ let toolDefinitions: [[String: Any]] = [
                 "pan_x": ["type": "number"], "pan_y": ["type": "number", "description": "move: shift across the frame, fractions of it."],
                 "zoom": ["type": "number", "description": "move: nearer (above 1) or further (0.3-3)."],
                 "hold": ["type": "boolean", "description": "move: keep the pose after (true), or ease back."],
-                "visible_until": ["type": "number", "description": "set with no id: Device 1 leaves the scene at this time (seconds of the video), so later scenes can be other devices alone; null brings it back to the end."]
+                "visible_until": ["type": ["number", "null"], "description": "set with no id: Device 1 leaves the scene at this time (seconds of the video), so later scenes can be other devices alone; null brings it back to the end."]
             ],
             "required": ["project", "op"]
         ]

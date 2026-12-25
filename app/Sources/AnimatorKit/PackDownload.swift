@@ -21,6 +21,16 @@ enum PackDownload {
         !s.isEmpty && s.count <= 64 && !s.hasPrefix(".") && s.allSatisfy { ($0.isASCII && ($0.isLetter || $0.isNumber)) || $0 == "_" || $0 == "." }
     }
 
+    private static func isWhole(_ file: PackFile, at url: URL) -> Bool {
+        guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return false }
+        return SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined() == file.sha256.lowercased()
+    }
+
+    /// Whether `folder` has every one of `files`, undamaged.
+    static func holds(_ files: [PackFile], in folder: URL) -> Bool {
+        files.allSatisfy { isWhole($0, at: folder.appendingPathComponent($0.name)) }
+    }
+
     /// Puts `files`, found in `base`, in the folder `destination` (in `root`, where they're
     /// gathered first). `check` looks at the whole pack before it's put there.
     static func fetch(_ files: [PackFile], from base: URL, to destination: URL, in root: URL, session: URLSession,
@@ -47,8 +57,7 @@ enum PackDownload {
             if let http = response as? HTTPURLResponse, http.statusCode != 200 {
                 throw Failure("\(file.name) answered \(http.statusCode)")
             }
-            guard let data = try? Data(contentsOf: tmp, options: .mappedIfSafe),
-                  SHA256.hash(data: data).map({ String(format: "%02x", $0) }).joined() == file.sha256.lowercased() else {
+            guard isWhole(file, at: tmp) else {
                 throw Failure("\(file.name) arrived damaged; try again")
             }
             do {
@@ -62,7 +71,11 @@ enum PackDownload {
         do {
             try check(staging)
             try fm.createDirectory(at: destination.deletingLastPathComponent(), withIntermediateDirectories: true)
-            if fm.fileExists(atPath: destination.path) { try fm.removeItem(at: destination) }
+            if fm.fileExists(atPath: destination.path) {
+                // Another process got it here first, and may be reading it: it's the same pack.
+                if holds(files, in: destination) { return }
+                try fm.removeItem(at: destination)
+            }
             try fm.moveItem(at: staging, to: destination)
         } catch {
             throw Failure("\(error)")

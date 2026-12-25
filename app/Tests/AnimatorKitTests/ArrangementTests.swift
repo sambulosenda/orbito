@@ -53,6 +53,17 @@ final class ArrangementTests: XCTestCase {
         XCTAssertEqual(row[0].y + 0.602 * row[0].scale, row[1].y + 0.5 * row[1].scale, accuracy: 1e-3)
     }
 
+    func testDevicesStandOnOneGroundAtSizesTheEngineDraws() {
+        // The engine draws nothing under 0.2: a watch by two displays is that, and stands with them.
+        let row = DeviceArranger(devices: [.monitor, .monitor, .watch].map { DeviceFootprint(size: $0) }, frame: 16.0 / 9, fill: 0.9)
+        let phones = DeviceArranger(devices: [.pro, .pro].map { DeviceFootprint(size: $0) }, frame: 16.0 / 9, fill: 0.9)
+        for (a, spots) in [(row, row.row(turn: 0)), (phones, phones.hero())] {
+            let feet = zip(a.devices, spots).map { $1.y - $0.bottom * $1.scale }
+            XCTAssertGreaterThanOrEqual(spots.map(\.scale).min()!, 0.2)
+            for foot in feet { XCTAssertEqual(foot, feet[0], accuracy: 1e-3) }
+        }
+    }
+
     func testADeskKeepsItsFirstDeviceInPlaceAndShowsThemAll() {
         for devices in groups {
             for frame in frames {

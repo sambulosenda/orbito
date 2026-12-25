@@ -69,8 +69,12 @@ extension AgentBridge {
             result["clip"] = summary(clip, in: opened)
         case "device1":
             let model = model!
+            guard let current = model.footage else { throw Refusal("BAD_REQUEST", "Device 1 has no clip for this one to follow.") }
+            // Checked before the step, so one that's refused takes back nothing of the user's.
+            let added = try await model.checkedClips([output.movie], matching: model.shapeReference(current))
+            guard model.sameFootage(current) else { throw Refusal("STALE_STATE", "Device 1's clips changed just now: look again before adding to them.") }
             model.register(clip)
-            _ = try await model.agentStep("Add \(clip.name)", agent: agent, group: group(args)) { try await model.appendClipsNow([output.movie]) }
+            _ = try await model.agentStep("Add \(clip.name)", agent: agent, group: group(args)) { await model.appendClipsNow(added) }
             result = describe(model)
             result["clip"] = summary(clip, in: model)
         case "cover":
@@ -158,6 +162,9 @@ extension AgentBridge {
             return d
         }
         let output = try await film(clip)
+        guard model.stillPlays(old) else {
+            throw Refusal("STALE_STATE", "“\(old.name)” was changed or taken out while this was being filmed: look again before changing it. Nothing was changed.")
+        }
         var resetCuts = false
         _ = try await model.agentStep("Change \(clip.name)", agent: agent, group: group(args)) {
             resetCuts = await model.swapCodeClip(old, for: clip, movie: output.movie)

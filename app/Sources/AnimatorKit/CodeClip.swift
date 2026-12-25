@@ -105,6 +105,20 @@ public struct CodeClip: Codable, Equatable, Sendable, Identifiable {
             self.options = options
         }
 
+        /// How far a number goes on its slider: its own bounds, or ones that take in `value`.
+        public func range(around value: Double) -> ClosedRange<Double> {
+            let hi = max ?? Swift.max((min ?? 0) + 1, value * 2, value)
+            let lo = min ?? Swift.min(hi > 0 ? 0 : hi * 2 - 1, value)
+            return Swift.min(lo, hi)...hi
+        }
+
+        /// The nearest step to `x`, still within the control's bounds.
+        public func stepped(_ x: Double) -> Value {
+            let s = step ?? 0
+            let near = Value.number(s > 0 ? (x / s).rounded() * s : x)
+            return fitted(near) ?? near
+        }
+
         /// `value` made to fit this control (a number within its range, a choice among its options).
         public func fitted(_ value: Value) -> Value? {
             switch (type, value) {
@@ -237,7 +251,10 @@ public struct CodeClip: Codable, Equatable, Sendable, Identifiable {
         add(source)
         let enc = JSONEncoder()
         enc.outputFormatting = .sortedKeys
-        add(String(decoding: (try? enc.encode(controls)) ?? Data(), as: UTF8.self))
+        // (Not where a control's own picture is: that moves with the project. When it shows, it's
+        // among the values below, by its contents.)
+        let plain = controls.map { c in var c = c; if c.type == .image { c.defaultValue = .string("") }; return c }
+        add(String(decoding: (try? enc.encode(plain)) ?? Data(), as: UTF8.self))
         var values = resolvedValues
         for c in controls where c.type == .image {
             if let path = values[c.id]?.string, !path.isEmpty { values[c.id] = .string(Self.digest(of: URL(fileURLWithPath: path))) }
@@ -284,8 +301,9 @@ public struct CodeClip: Codable, Equatable, Sendable, Identifiable {
     /// Follows pictures that have moved (`moved`: old path to where the file is now).
     mutating func follow(_ moved: [String: URL]) {
         images = images.mapValues { moved[$0.path] ?? $0 }
-        for c in controls where c.type == .image {
-            if let path = value(c.id)?.string, let to = moved[path] { values[c.id] = .string(to.path) }
+        for (i, c) in controls.enumerated() where c.type == .image {
+            if let path = values[c.id]?.string, let to = moved[path] { values[c.id] = .string(to.path) }
+            if let path = c.defaultValue.string, let to = moved[path] { controls[i].defaultValue = .string(to.path) }
         }
     }
 

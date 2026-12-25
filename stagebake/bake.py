@@ -299,7 +299,8 @@ def run(args, build, camera, cycles, groups, unit, view, centre=None, stand_at=N
     export(os.path.join(out, "stage.bin"), groups, unit, stand_at)
     if spp == 0:
         return
-    for g in [g for g in only if g in groups]:
+    # The group with the keyboard last: joined to the rest of it, it can't be hidden from the others.
+    for g in sorted((g for g in only if g in groups), key=lambda g: any(o.get("own_only") for o in by_group[g])):
         t = time.time()
         # The keyboard shades itself, never the desk under it: the engine puts it before a display.
         for o in sc.objects:

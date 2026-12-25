@@ -69,25 +69,30 @@ extension AppModel {
     /// starts afresh along the new length.
     func replaceFootageClips(_ clips: [FootageClip], keepingEdits: Bool) async {
         let kept = keepingEdits ? workingEdits : nil
+        let trim = (start: preview.trimStart, end: preview.trimEnd)
         footage = Footage(clips)
         sourceDuration = Footage(clips).duration
         pauses = nil
         await reload(edits: kept ?? EditList(duration: sourceDuration))?.value
-        if !keepingEdits { preview.setTrim(start: preview.trimStart, end: preview.duration) }
+        // (New files to the preview, which starts them untrimmed.)
+        if keepingEdits { preview.setTrim(start: trim.start, end: trim.end) } else { preview.setTrim(start: preview.trimStart, end: preview.duration) }
     }
 
     /// The user's change to a code clip (its controls, in the inspector): its new movie played
-    /// wherever it plays, as one undo step named for the clip.
-    func changeCodeClip(_ old: CodeClip, to new: CodeClip, movie: URL) async {
+    /// wherever it plays, as one undo step named for the clip. False, with nothing changed, when
+    /// the clip isn't the one the movie was made from any more.
+    func changeCodeClip(_ old: CodeClip, to new: CodeClip, movie: URL) async -> Bool {
+        guard stillPlays(old) else { return false }
         let start = beginOneStep()
         await swapCodeClip(old, for: new, movie: movie)
         if let made = endOneStep(from: start) { autoSteps.append((made.from, made.to, "Change \(new.name)")) }
+        return true
     }
 
-    /// Adds movies after Device 1's last clip now, inside a step already under way.
-    func appendClipsNow(_ urls: [URL]) async throws {
-        guard let current = footage, !urls.isEmpty else { return }
-        let added = try await checkedClips(urls, matching: shapeReference(current))
+    /// Adds movies (from `checkedClips`) after Device 1's last clip now, inside a step already
+    /// under way.
+    func appendClipsNow(_ added: [FootageClip]) async {
+        guard let current = footage, !added.isEmpty else { return }
         var e = workingEdits
         var end = sourceDuration
         for clip in added {

@@ -297,8 +297,13 @@ extension AppModel {
     func applyLayoutWithoutCheckpoint(_ layout: MultiDeviceLayout) {
         var s = style
         var p = primaryPlacement
-        // Devices only: a face cam keeps its corner. One per row: the rest of a row follow its first.
+        // Devices only: a face cam keeps its corner. One per row, as long as the row: the rest of
+        // a row follow its first.
+        let rows = Dictionary(grouping: deviceTracks, by: \.row)
+        func start(_ row: UUID) -> Double { rows[row]?.map(\.start).min() ?? 0 }
+        func end(_ row: UUID) -> Double { rows[row]?.map { $0.start + $0.duration }.max() ?? 0 }
         var tracks = deviceTracks.filter { $0.lane == nil }
+        for i in tracks.indices { tracks[i].duration = end(tracks[i].id) - start(tracks[i].id) }
         let primaryDur = preview.primaryDuration > 0 ? preview.primaryDuration : preview.duration
         fillAspects(&tracks)
         let visibleEnd = layout.apply(primaryDuration: primaryDur, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks,
@@ -306,7 +311,17 @@ extension AppModel {
         style = s
         primaryPlacement = p
         primaryVisibleEnd = visibleEnd
-        extraTracks = extraTracks.map { t in tracks.first { $0.id == t.id } ?? t }
+        extraTracks = extraTracks.map { t in
+            guard !t.isFaceCam, let lead = tracks.first(where: { $0.id == t.row }) else { return t }
+            var t = t
+            if t.id == lead.id { let d = t.duration; t = lead; t.duration = d }
+            // The row comes and goes as one, its clips as far apart as they were.
+            let own = rows[t.row]?.first { $0.id == t.id } ?? t
+            t.start = lead.start + own.start - start(t.row)
+            t.enter = own.start <= start(t.row) + 1e-6 ? lead.enter : nil
+            t.leave = own.start + own.duration >= end(t.row) - 1e-6 ? lead.leave : nil
+            return t
+        }
         activeLayout = layout
         // The Sequence handoff slides Device 1 out at `primaryVisibleEnd` by itself (see
         // MultiDeviceLayout.handoffTransition); the video's own Leave stays the user's choice.
@@ -317,7 +332,7 @@ extension AppModel {
     /// turn given by hand stay as they are.
     func rearranging(_ layout: MultiDeviceLayout, from old: OutputAspect) -> () -> Void {
         let rows = deviceTracks.filter { $0.lane == nil }
-        let (was, visibleEnd) = (style, primaryVisibleEnd)
+        let (was, visibleEnd, before) = (style, primaryVisibleEnd, extraTracks)
         var (s, p, tracks) = (style, primaryPlacement, rows)
         fillAspects(&tracks)
         layout.apply(primaryDuration: preview.primaryDuration, primaryStyle: &s, primaryPlacement: &p, tracks: &tracks,
@@ -331,9 +346,10 @@ extension AppModel {
             if now != style { style = now }
             primaryVisibleEnd = visibleEnd
             extraTracks = extraTracks.map { t in
-                guard let i = rows.firstIndex(where: { $0.id == t.id }) else { return t }
                 var t = t
-                (t.start, t.enter, t.leave, t.linked, t.pitchDeg) = (rows[i].start, rows[i].enter, rows[i].leave, rows[i].linked, rows[i].pitchDeg)
+                if let own = before.first(where: { $0.id == t.id }) { (t.start, t.enter, t.leave) = (own.start, own.enter, own.leave) }
+                guard let i = rows.firstIndex(where: { $0.id == t.id }) else { return t }
+                (t.linked, t.pitchDeg) = (rows[i].linked, rows[i].pitchDeg)
                 if abs(rows[i].yawDeg - tracks[i].yawDeg) > 0.1 { t.yawDeg = rows[i].yawDeg }
                 return t
             }
@@ -386,8 +402,8 @@ extension AppModel {
     func standingLayout(in shape: OutputAspect) -> MultiDeviceLayout? {
         let rows = deviceTracks.filter { $0.lane == nil }
         guard !rows.isEmpty, input != nil else { return nil }
-        let known = activeLayout.map { [$0] } ?? MultiDeviceLayout.allCases
-        return known.first { layout in
+        // The last one asked for first; it can be another they stand in (after Undo, say).
+        return ((activeLayout.map { [$0] } ?? []) + MultiDeviceLayout.allCases).first { layout in
             guard layout != .sequence, layout != .ecosystemDesk || style.stage != .none else { return false }
             var (s, p, tracks) = (style, primaryPlacement, rows)
             fillAspects(&tracks)
@@ -395,7 +411,7 @@ extension AppModel {
                          frame: frameAspect(of: shape), primaryAspect: shownAspect)
             func near(_ a: [Float], _ b: [Float]) -> Bool { zip(a, b).allSatisfy { abs($0 - $1) < 0.004 } }
             return near([p.posX, p.posY, p.posZ, p.scale], [primaryPlacement.posX, primaryPlacement.posY, primaryPlacement.posZ, primaryPlacement.scale])
-                && near([s.deviceX, s.deviceY, s.deviceRollDeg], [style.deviceX, style.deviceY, style.deviceRollDeg])
+                && near([s.deviceX, s.deviceY, s.deviceRollDeg, s.deviceScale], [style.deviceX, style.deviceY, style.deviceRollDeg, style.deviceScale])
                 && zip(tracks, rows).allSatisfy { near([$0.posX, $0.posY, $0.posZ, $0.scale, $0.rollDeg], [$1.posX, $1.posY, $1.posZ, $1.scale, $1.rollDeg]) }
         }
     }

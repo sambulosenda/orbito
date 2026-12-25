@@ -22,6 +22,7 @@ struct CodeClipInspector: View {
                     ForEach(clip.controls, id: \.id) { control in
                         row(control, clip: clip)
                     }
+                    .disabled(filming)
                     if let problem {
                         Text(problem).font(.caption).foregroundStyle(.red).textSelection(.enabled)
                     }
@@ -69,17 +70,14 @@ struct CodeClipInspector: View {
                     .labelsHidden()
             }
         case .number:
-            let lo = c.min ?? 0, hi = c.max ?? max(lo + 1, (current(c, clip).number ?? 1) * 2)
+            let range = c.range(around: current(c, clip).number ?? 1)
             VStack(alignment: .leading, spacing: 3) {
                 HStack {
                     Text(c.label).font(.caption).foregroundStyle(.secondary)
                     Spacer()
                     Text(String(format: (c.step ?? 0.01) >= 1 ? "%.0f" : "%.2f", current(c, clip).number ?? 0)).font(.caption.monospacedDigit())
                 }
-                Slider(value: Binding(get: { current(c, clip).number ?? lo }, set: { x in
-                    let s = c.step ?? 0
-                    draft[c.id] = .number(s > 0 ? (x / s).rounded() * s : x)
-                }), in: lo...hi)
+                Slider(value: Binding(get: { current(c, clip).number ?? range.lowerBound }, set: { draft[c.id] = c.stepped($0) }), in: range)
             }
         case .toggle:
             Toggle(c.label, isOn: Binding(get: { current(c, clip).bool ?? false }, set: { draft[c.id] = .bool($0) }))
@@ -113,7 +111,10 @@ struct CodeClipInspector: View {
         defer { filming = false }
         do {
             let out = try await CodeClipRenderer.render(new)
-            await model.changeCodeClip(clip, to: new, movie: out.movie)
+            guard await model.changeCodeClip(clip, to: new, movie: out.movie) else {
+                problem = "The clip changed while this was being filmed. Update it again."
+                return
+            }
             draft = [:]
         } catch {
             problem = (error as? CodeClipRenderer.PageError).map { "The page went wrong:\n\($0.description)" } ?? error.localizedDescription

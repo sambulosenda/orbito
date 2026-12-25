@@ -50,6 +50,18 @@ final class CodeClipTests: XCTestCase {
         XCTAssertNil(CodeClip.Value(json: NSNumber(value: true), for: .number), "a switch isn't a number")
     }
 
+    func testANumbersSliderHasARangeWhateverBoundsItHas() {
+        func number(_ lo: Double?, _ hi: Double?, step: Double? = nil) -> CodeClip.Control {
+            CodeClip.Control(id: "n", type: .number, label: "N", defaultValue: .number(0), min: lo, max: hi, step: step)
+        }
+        XCTAssertEqual(number(nil, -1).range(around: -2), -3 ... -1)
+        XCTAssertEqual(number(nil, 10).range(around: 4), 0...10)
+        XCTAssertEqual(number(5, nil).range(around: 6), 5...12)
+        XCTAssertTrue(number(nil, nil).range(around: -4).contains(-4))
+        XCTAssertEqual(number(0, 100, step: 60).stepped(100), .number(100), "not past its end")
+        XCTAssertEqual(number(0, 100, step: 60).stepped(50), .number(60))
+    }
+
     func testAClipSurvivesSavingAsJSON() throws {
         var a = clip("<p>hi</p>")
         a.values["title"] = .string("Saved")
@@ -110,6 +122,14 @@ final class CodeClipTests: XCTestCase {
     }
 
     @MainActor
+    func testEachFrameIsDrawnOnce() async throws {
+        let c = clip("<script>let n = 0; function render(t) { n += 1; console.log('drawn ' + n + ' at ' + t.toFixed(2)); }</script>")
+        let out = try await CodeClipRenderer.frames(c, at: [0, 0.04, 0.04])
+        XCTAssertEqual(out.images.count, 3)
+        XCTAssertEqual(out.log.filter { $0.contains("drawn") }.count, 2, "\(out.log)")
+    }
+
+    @MainActor
     func testAPageErrorIsReportedWithItsLine() async throws {
         let c = clip("<script>\nfunction render(t) { if (t > 0.3) nope(); }\n</script>")
         do {
@@ -139,6 +159,8 @@ final class CodeClipTests: XCTestCase {
         let b = try XCTUnwrap(file.codeClips?.first)
         XCTAssertEqual(b.pictures.map(\.path), [there.path, there.path])
         XCTAssertEqual(b.fileName, a.fileName)
+        // Put back to its default, a control shows the one that moved.
+        XCTAssertEqual(b.controls.first?.defaultValue, .string(there.path))
         // Another picture in its place is another movie.
         try Data("two, longer".utf8).write(to: there)
         XCTAssertNotEqual(b.fileName, a.fileName)

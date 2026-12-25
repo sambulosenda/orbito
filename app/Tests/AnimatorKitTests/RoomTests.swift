@@ -49,6 +49,24 @@ final class RoomTests: XCTestCase {
         try await Rooms.fetch(room, files: files)
     }
 
+    /// Another process (the command line tool) can get the same room here first, and be reading it.
+    func testARoomSomeoneElseBroughtMeanwhileIsLeftAlone() async throws {
+        let site = try scratchFolder(self), root = try scratchFolder(self)
+        let files = [try file("stage.bin", "mesh", in: site)]
+        let there = root.appendingPathComponent("room")
+        func number() throws -> Int? { try FileManager.default.attributesOfItem(atPath: there.path)[.systemFileNumber] as? Int }
+        func fetch() async throws { try await PackDownload.fetch(files, from: site, to: there, in: root, session: .shared, progress: nil) }
+        _ = try file("stage.bin", "mesh", in: there)
+        let first = try number()
+        try await fetch()
+        XCTAssertEqual(try number(), first)
+        // A damaged one is replaced.
+        _ = try file("stage.bin", "mush", in: there)
+        try await fetch()
+        XCTAssertNotEqual(try number(), first)
+        XCTAssertEqual(try String(contentsOf: there.appendingPathComponent("stage.bin"), encoding: .utf8), "mesh")
+    }
+
     func testARoomThatCantComeSaysWhatToDo() async throws {
         point("ORBITO_ROOMS_URL", at: try scratchFolder(self).appendingPathComponent("nowhere").absoluteString)
         do {

@@ -515,7 +515,8 @@ extension AppModel {
     /// Draws the desks among the templates again, now that a room is here.
     func drawDeskTemplates() {
         // Whatever was still to come is drawn too.
-        draw(presetStills.filter { $0.style.stage != .none || !($0.of == .look ? lookImages : templateImages).keys.contains($0.id) })
+        let left = Set(presetStillsLeft.map(\.id))
+        draw(presetStills.filter { $0.style.stage != .none || left.contains($0.id) })
     }
 
     private func draw(_ stills: [PresetStill]) {
@@ -523,6 +524,7 @@ extension AppModel {
         let sizes: [PresetStill.Kind: ThumbnailRenderer] = [.look: ThumbnailRenderer(width: 240, height: 160),
                                                             .wideTemplate: ThumbnailRenderer(width: 352, height: 198),
                                                             .tallTemplate: ThumbnailRenderer(width: 112, height: 198)]
+        presetStillsLeft = stills
         presetStillsTask?.cancel()
         presetStillsTask = Task { [weak self] in
             for still in stills {
@@ -531,6 +533,7 @@ extension AppModel {
                 guard !Task.isCancelled, let self else { return }
                 let image = r.image(.static, at: 1, cached: false)
                 if still.of == .look { self.lookImages[still.id] = image } else { self.templateImages[still.id] = image }
+                self.presetStillsLeft.removeFirst()
             }
         }
     }

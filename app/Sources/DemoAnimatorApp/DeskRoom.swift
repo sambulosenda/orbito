@@ -23,8 +23,12 @@ extension AppModel {
         guard livePreviewName == nil else { return }
         roomTask?.cancel()
         roomTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(250))
-            guard !Task.isCancelled, let self else { return }
+            // (Nor is one pointed at while it waits: the room to look for is the project's.)
+            repeat {
+                try? await Task.sleep(for: .milliseconds(250))
+                guard !Task.isCancelled else { return }
+            } while self?.livePreviewName != nil
+            guard let self else { return }
             guard let name = self.preview.missingRoom else {
                 if self.room != .here { self.room = .here }
                 return
@@ -43,7 +47,8 @@ extension AppModel {
                 self.room = self.preview.missingRoom == nil ? .here : .failed(name)
                 self.drawDeskTemplates()
                 self.stageImagesKey = nil
-                if !self.stageImages.isEmpty { self.refreshStageImages() }
+                // (Asked for, if not drawn yet.)
+                if self.stageImagesTask != nil { self.refreshStageImages() }
             } catch {
                 guard !Task.isCancelled else { return }
                 documentLog.error("room \(name, privacy: .public): \("\(error)", privacy: .public)")

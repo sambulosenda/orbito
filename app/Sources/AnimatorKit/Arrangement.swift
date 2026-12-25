@@ -224,13 +224,16 @@ public struct DeviceArranger: Sendable {
         devices.map { pow($0.mm / max(devices[0].mm, 1), softened) }
     }
 
+    /// A size as the engine draws it, which keeps every device between these.
+    private static func drawn(_ scale: Float) -> Float { min(max(scale, 0.2), 3) }
+
     /// Upright on one ground, facing front.
     private func standing(_ start: Start) -> [DeviceSpot] {
         let scales = sizes()
         return devices.indices.map { i in
             var s = DeviceSpot()
             s.x = start.x
-            s.scale = scales[i] * start.size
+            s.scale = Self.drawn(scales[i] * start.size)
             s.y = start.y + devices[i].bottom * s.scale
             return s
         }
@@ -289,7 +292,10 @@ public struct DeviceArranger: Sendable {
                 spots[i].z = devices[0].reach * spots[0].scale + 0.12 * start.size
             } else {
                 spots[i].z = -devices[i].reach * spots[i].scale - 0.16 * Float(i) * start.size
-                if devices[i].mm <= devices[0].mm * 1.25 { spots[i].scale *= 0.88 }
+                if devices[i].mm <= devices[0].mm * 1.25 {
+                    spots[i].scale = Self.drawn(spots[i].scale * 0.88)
+                    spots[i].y = start.y + devices[i].bottom * spots[i].scale
+                }
             }
             let before = box(i - 1, spots[i - 1])
             if i > 1 {
@@ -356,7 +362,7 @@ public struct DeviceArranger: Sendable {
         let narrow = devices.indices.filter { devices[$0].width <= 1 }
         // The row under them no wider than they are.
         let large = min(1.45, 1.35 / max(0.1, narrow.map { devices[$0].width + 0.06 }.reduce(0, +)))
-        let scales = sizes(softened: 0.1).enumerated().map { $1 * start.size * (narrow.contains($0) ? large : 1) }
+        let scales = sizes(softened: 0.1).enumerated().map { Self.drawn($1 * start.size * (narrow.contains($0) ? large : 1)) }
         for i in spots.indices { (spots[i].x, spots[i].scale) = (start.x, scales[i]) }
         var floor = start.y
         for i in wide {

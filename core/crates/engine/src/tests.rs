@@ -303,6 +303,9 @@ mod multi_device_tests {
             face_cam: None,
             motion_start: None,
         }]);
+        // The shadow on the floor is under what the two of them stand on.
+        let floor = engine.group_floor().expect("a pair has a floor of its own");
+        assert!((engine.shadow_planes().1 - (floor - FLOOR_GAP - 0.12)).abs() < 1e-5);
         let p0 = engine.frame_point(1.0, 0.5, 0.5).expect("primary center");
         let p1 = engine.extra_frame_point(0, 1.0, 0.5, 0.5).expect("extra center");
         assert!(p0[0] < 0.45 && p1[0] > 0.55, "expected side-by-side centers, got {p0:?} and {p1:?}");
@@ -1019,7 +1022,7 @@ mod focus_tests {
             mesh: mesh::Mesh { vertices: vec![point(0.0), point(0.5), point(1.0)], indices: vec![0, 1, 2] },
             size: 4,
             layers: vec![vec![200; 4 * 4 * 4]],
-            env: None,
+            env: Some(envmap::studio(envmap::Studio::Soft)),
             desk: None,
         };
         let mut cfg = EngineConfig::new(64, 64, 0.46);
@@ -1039,8 +1042,14 @@ mod focus_tests {
         assert!(engine.baked.is_some() && engine.missing_room().is_none());
         // A project that keeps the drawn desk has no room and misses none.
         cfg.style.stage_room = false;
-        engine.set_style(cfg.style);
+        engine.set_style(cfg.style.clone());
         assert!(engine.baked.is_none() && engine.missing_room().is_none());
+        // One that brought its own light takes it away with it, whichever way it goes.
+        cfg.style.stage_room = true;
+        engine.set_style(cfg.style);
+        assert!(engine.baked.is_some() && engine.baked_env);
+        engine.set_baked_source(None);
+        assert!(engine.baked.is_none() && !engine.baked_env);
     }
 
     #[test]

@@ -51,6 +51,9 @@ rm -rf "$STAGE"
 mkdir -p "$STAGE" "$RELEASES"
 rsync -a --exclude .DS_Store "$REPO_ROOT/site/dist/" "$STAGE/"
 
+# The rooms the app downloads: there before the app that asks for them is.
+"$REPO_ROOT/scripts/upload-rooms.sh"
+
 LATEST=""
 [ ${#DMGS[@]} = 0 ] || LATEST="$(ls -t "${DMGS[@]}" | head -1)"
 if [ -n "$LATEST" ]; then
@@ -81,8 +84,8 @@ if [ -n "$LATEST" ]; then
         echo "==> update feed: every release is in it already, kept as signed"
     fi
     # The disk images, into the bucket: each release under its own name, where it never changes,
-    # so one the site already serves from the bucket, byte for byte, is left alone; then the latest
-    # as Bezelcut.dmg. Before the page and the feed, so neither ever points at what isn't there.
+    # so one the site already serves from the bucket, byte for byte, is left alone. Before the
+    # page and the feed, so neither ever points at what isn't there.
     for dmg in "${DMGS[@]}"; do
         name="$(basename "$dmg")"
         if [ "$(stored_md5 "releases/$name")" = "$(md5 -q "$dmg")" ]; then
@@ -91,23 +94,25 @@ if [ -n "$LATEST" ]; then
             wrangler r2 object put "$BUCKET/releases/$name" --file "$dmg" --content-type application/octet-stream --remote
         fi
     done
-    if [ "$(stored Bezelcut.dmg)" = "$(stat -f %z "$LATEST")" ] && [ "$(curl -s https://bezelcut.com/Bezelcut.dmg | shasum -a 256 | cut -d' ' -f1)" = "$(shasum -a 256 "$LATEST" | cut -d' ' -f1)" ]; then
-        echo "==> Bezelcut.dmg: in the bucket already"
-    else
-        wrangler r2 object put "$BUCKET/Bezelcut.dmg" --file "$LATEST" --content-type application/octet-stream --remote
-    fi
     cp "$RELEASES/appcast.xml" "$STAGE/appcast.xml"
     echo "==> download: $(basename "$LATEST")"
 else
     echo "==> no release in $RELEASES yet: the page goes up without a download"
 fi
 
-# The rooms the app downloads: there before the app that asks for them is.
-"$REPO_ROOT/scripts/upload-rooms.sh"
-
 cd "$REPO_ROOT/site"
 wrangler deploy
 (cd "$REPO_ROOT/site/redirect" && wrangler deploy)
+
+# The latest as Bezelcut.dmg, which every Download button gives. Only now: the app in it asks this
+# version of the site for its rooms.
+if [ -n "$LATEST" ]; then
+    if [ "$(stored Bezelcut.dmg)" = "$(stat -f %z "$LATEST")" ] && [ "$(curl -s https://bezelcut.com/Bezelcut.dmg | shasum -a 256 | cut -d' ' -f1)" = "$(shasum -a 256 "$LATEST" | cut -d' ' -f1)" ]; then
+        echo "==> Bezelcut.dmg: in the bucket already"
+    else
+        wrangler r2 object put "$BUCKET/Bezelcut.dmg" --file "$LATEST" --content-type application/octet-stream --remote
+    fi
+fi
 
 # Safari plays video only from a server that answers Range with 206 (worker.js does it): check the
 # live site does, allowing a few seconds for the new version to reach the edge.

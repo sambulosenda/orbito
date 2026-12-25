@@ -188,9 +188,21 @@ extension AppModel {
     /// project, before its owner has been asked (see `ProjectDocument.askAboutCopying`).
     private func refilmCodeClips(_ file: inout ProjectFile, receivedFrom received: URL?) async {
         var moved: [String: URL] = [:]
-        for clip in file.codeClips ?? [] {
+        let clips = file.codeClips ?? []
+        let names = Set(clips.map(\.fileName))
+        for clip in clips {
             register(clip)
-            let named = file.files.filter { $0.lastPathComponent == clip.fileName }
+            var named = file.files.filter { $0.lastPathComponent == clip.fileName }
+            if named.isEmpty {
+                // A picture of its has changed since, and its name with it: its movie is the one
+                // of its own that no other version saved here goes by.
+                let id = String(clip.id.uuidString.lowercased().prefix(8))
+                let old = file.files.filter { CodeClip.parts(ofFileNamed: $0.lastPathComponent)?.id == id && !names.contains($0.lastPathComponent) }
+                if let name = old.first?.lastPathComponent, old.allSatisfy({ $0.lastPathComponent == name }) {
+                    named = old
+                    codeClips[name] = clip
+                }
+            }
             guard !named.isEmpty, !named.contains(where: { FileManager.default.fileExists(atPath: $0.path) }) else { continue }
             if let received, !clip.pictures.allSatisfy({ ProjectPackage.isInside($0, package: received) }) {
                 documentLog.error("not filming \(clip.name, privacy: .public) again: it names pictures outside its project")

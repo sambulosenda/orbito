@@ -387,7 +387,6 @@ extension AppModel {
         guard input != nil else { return }
         scene = saved.scene
         screenChrome = saved.screenChrome ?? ScreenChrome()
-        let t0 = preview.trimStart, length = max(0.1, preview.trimEnd - t0)
         // The devices go where the template's stood, as far as there are recordings for them.
         let rows = deviceTracks.filter { $0.lane == nil }
         var tracks: [UUID: UUID] = [:]
@@ -405,6 +404,8 @@ extension AppModel {
             (primaryPlacement, activeLayout) = (saved.primaryPlacement, nil)
             if saved.inSequence == true { applyLayoutWithoutCheckpoint(.sequence) }
         }
+        // (Once they're in place: one after another they make a longer video than together.)
+        let t0 = preview.trimStart, length = max(0.1, preview.trimEnd - t0)
         shots = saved.shots(length: length) { tracks[$0] }
         selectedShot = nil
         foldMarkers = saved.folds.map { fold in

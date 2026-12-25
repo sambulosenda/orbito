@@ -396,7 +396,8 @@ pub(crate) fn build_lit(
             lamp.x += primary_x.min(0.0);
         }
         if phone || (!companions.is_empty() && laptop) {
-            cup.x += primary_x.min(0.0);
+            // (Onto the bare desk, once it's past the mat.)
+            cup = at(cup.x + primary_x.min(0.0), cup.z);
         }
         if show_lamp {
             add_architectural_lamp(&mut mesh, lamp, scale);
@@ -1416,6 +1417,21 @@ mod tests {
         assert!(pair.contacts[6].shape[3] > 0.0);
         assert!(pair.contacts[1].bounds[0] > 3.0);
         assert!((pair.contacts[3].bounds[0] + 0.48).abs() < 1e-5);
+    }
+
+    #[test]
+    fn a_cup_moved_off_the_mat_stands_on_the_desk() {
+        let dock = CompanionStand::new(1.60, 0.28, 0.72, -18.0, 0.56);
+        let bottom = |primary_x: f32| {
+            let (_, lit) = build_lit(true, PropLayout::Laptop, PROP_ALL, primary_x, &[dock]);
+            let c = lit.contacts[2];
+            (c.bounds[0], build(true, PropLayout::Laptop, PROP_ALL, primary_x, &[dock]).vertices.iter()
+                .filter(|v| (v.pos[0] - c.bounds[0]).abs() < 0.1 && (v.pos[2] - c.bounds[1]).abs() < 0.1 && v.normal[1] < -0.5)
+                .map(|v| v.pos[1]).fold(f32::INFINITY, f32::min))
+        };
+        let (on, off) = (bottom(-0.3), bottom(-2.0));
+        assert!((on.0 - off.0 - 1.7).abs() < 1e-3);
+        assert!((on.1 - off.1 - MAT_HEIGHT).abs() < 1e-3, "{on:?} {off:?}");
     }
 
     #[test]

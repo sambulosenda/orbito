@@ -1713,7 +1713,7 @@ impl Engine {
     pub fn set_baked_source(&mut self, source: Option<BakedSource>) {
         self.baked_source = source;
         self.baked_name = None;
-        self.baked = None;
+        self.set_baked_stage(None); // (with its light)
         self.sync_baked();
     }
 
@@ -2610,7 +2610,9 @@ impl Engine {
             // when a portrait phone is cradled on the MagSafe desk stand).
             return (SHADOW_PLANE_Z * k, self.stage_floor_y());
         }
-        (SHADOW_PLANE_Z * k, self.fit_centre_y() - (fit_h + (FLOOR_GAP + 0.12) * k))
+        // (A group's is under what it all stands on.)
+        let foot = self.group_floor().unwrap_or(self.fit_centre_y() - fit_h);
+        (SHADOW_PLANE_Z * k, foot - (FLOOR_GAP + 0.12) * k)
     }
 
     /// The lowest point of a group of devices (this one and those linked to it) as laid out: what
@@ -3827,8 +3829,8 @@ impl Engine {
                 let on_desk = Mat4::from_cols_array_2d(&primary.stage_model).inverse();
                 let feet = self.extra_devices.iter().filter(|d| d.cfg.is_active(ti) && d.cfg.face_cam.is_none() && !d.cfg.screen_only && !d.dims.flat);
                 for (slot, dev) in feet.take(4).enumerate() {
-                    let model = self.extra_globals_at(dev, ti, &primary, group, vp, cam, target).model;
-                    primary.stage_lighting.contacts[slot] = stage::device_contact(&dev.dims, on_desk * Mat4::from_cols_array_2d(&model), 1.0);
+                    let g = self.extra_globals_at(dev, ti, &primary, group, vp, cam, target);
+                    primary.stage_lighting.contacts[slot] = stage::device_contact(&dev.dims, on_desk * Mat4::from_cols_array_2d(&g.model), g.screen_fx[2]);
                 }
                 let stands = self.baked.as_ref().map_or(&[][..], |b| &b.stands);
                 for (slot, s) in stands.iter().take(3).enumerate() {

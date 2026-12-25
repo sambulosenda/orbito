@@ -38,6 +38,10 @@ extension AppModel {
         return codeClipsInUse.first { $0.id.uuidString.lowercased() == key || $0.id.uuidString.lowercased().hasPrefix(key) && key.count >= 8 }
     }
 
+    /// Whether the window still plays `clip` as it is here. Filming takes long enough for the user
+    /// to change it meanwhile.
+    func stillPlays(_ clip: CodeClip) -> Bool { codeClipInUse(clip.id.uuidString)?.fileName == clip.fileName }
+
     /// Where a code clip plays: "Device 1" and the other devices' clips, for an agent.
     func placesOf(_ clip: CodeClip) -> [String] {
         var places: [String] = []

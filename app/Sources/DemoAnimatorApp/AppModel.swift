@@ -85,6 +85,10 @@ final class AppModel {
     var templateImages: [String: CGImage] = [:]
     /// The style before the last template and as it left it (see `styleBeforeTemplate`).
     @ObservationIgnored var lastTemplate: (before: Style, after: Style)?
+    /// The last template while it is undone, for Redo to bring back with it.
+    @ObservationIgnored var undoneTemplate: (before: Style, after: Style)?
+    /// The thumbnails the pass under way has still to draw.
+    @ObservationIgnored var presetStillsLeft: [PresetStill] = []
     @ObservationIgnored var lookPoster: CGImage?
     @ObservationIgnored var thumbnailsAsked = false
     /// Drawing the looks and templates, and the stage tiles.
@@ -905,7 +909,7 @@ final class AppModel {
     func loadProject(_ file: ProjectFile, footage loaded: Footage, from url: URL?, recovered: Bool = false, unsaved: Bool = false) {
         // Scans of the recording being replaced stop here, and what they found goes with it.
         cancelActivity()
-        lastTemplate = nil
+        (lastTemplate, undoneTemplate) = (nil, nil)
         loadingProject = true
         // What was unsaved in the window is given up from here (its owner was asked).
         hasRecoveredChanges = false
