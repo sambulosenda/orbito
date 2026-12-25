@@ -2597,6 +2597,18 @@ impl Engine {
         self.cfg.style.stage.is_active() && self.cfg.background != Background::Transparent
     }
 
+    /// A device at `offset` (a move and a size) in the group that `group` moves and turns. The
+    /// group turns about its middle; on a desk each device turns about its own, so none of them
+    /// swings off its stand.
+    fn in_group(&self, group: Mat4, offset: Mat4) -> Mat4 {
+        if !self.stage_active() {
+            return group * offset;
+        }
+        let mut placed = group * offset;
+        placed.w_axis = (group.w_axis.truncate() + offset.w_axis.truncate()).extend(1.0);
+        placed
+    }
+
     fn shadow_planes(&self) -> (f32, f32) {
         let k = self.cfg.style.shadow_distance.clamp(0.3, 3.0);
         // The floor goes under the device as it stands (on its side, its width is its height).
@@ -3161,7 +3173,7 @@ impl Engine {
             // Multi-device path: primary sits at its world offset inside the shared group transform.
             let local_offset = Mat4::from_translation(Vec3::new(pp.pos_x * dh, -pp.pos_y * dh, pp.pos_z * dh))
                 * Mat4::from_scale(Vec3::splat(pp.scale.clamp(0.2, 3.0)));
-            group_mat * local_offset * style_rot * Mat4::from_rotation_z(-rot_z)
+            self.in_group(group_mat, local_offset) * style_rot * Mat4::from_rotation_z(-rot_z)
         };
         let video_t = t + self.touch_offset;
         // Held in a hand, the device drifts with it, and gives a little under each touch.
@@ -3622,7 +3634,7 @@ impl Engine {
                 * Mat4::from_rotation_x(-dm.pitch)
                 * Mat4::from_rotation_z(-dm.roll)
                 * Mat4::from_scale(Vec3::splat((1.0 / dm.dist_scale.max(0.05)).clamp(0.05, 20.0)));
-            let m = group_mat * own_move * local_offset * own_turn * local_rot;
+            let m = self.in_group(group_mat, own_move * local_offset) * own_turn * local_rot;
             let tp_p = transition::pose_at(&self.transitions, t);
             (m, tp_p.shadow, tp_p.opacity)
         } else {
