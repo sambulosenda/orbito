@@ -257,6 +257,21 @@ public final class CodeClipRenderer: NSObject, WKNavigationDelegate, WKScriptMes
         var still: [[Double]] = []
         var lastPrint: [UInt8] = []
         var stillFrom = 0
+        // Each frame is copied and compared with the one before it off the main thread, while the
+        // page draws the next: at a laptop's size that takes as long as the drawing does, and the
+        // app has its own windows to draw meanwhile.
+        var copying: Task<Copy?, Never>?
+        func write(_ i: Int) async throws {
+            guard let copy = await copying?.value else { throw ExportError.pixelBuffer("couldn't take the page's frame") }
+            if Self.differ(copy.print, lastPrint) {
+                if i - stillFrom >= Int(clip.fps) { still.append([Double(stillFrom) / clip.fps, Double(i) / clip.fps]) }
+                stillFrom = i
+                lastPrint = copy.print
+            }
+            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
+            adaptor.append(copy.buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: CMTimeScale(clip.fps)))
+            progress?(Double(i + 1) / Double(n))
+        }
         let began = ContinuousClock.now, limit = Duration.seconds(60 + n)
         for i in 0..<n {
             try Task.checkCancellation()
@@ -264,19 +279,13 @@ public final class CodeClipRenderer: NSObject, WKNavigationDelegate, WKScriptMes
             try await step(to: Double(i) / clip.fps)
             if i == 0 || i % 30 == 0 { try check() }
             let image = try await snapshot()
-            guard let buffer = Self.buffer(image, width: w, height: h, pool: adaptor.pixelBufferPool) else {
-                throw ExportError.pixelBuffer("couldn't take the page's frame")
+            if i > 0 { try await write(i - 1) }
+            let pool = Pool(pool: adaptor.pixelBufferPool)
+            copying = Task.detached(priority: .userInitiated) {
+                Self.buffer(image, width: w, height: h, pool: pool.pool).map { Copy(buffer: $0, print: Self.fingerprint(image)) }
             }
-            let print = Self.fingerprint(image)
-            if Self.differ(print, lastPrint) {
-                if i - stillFrom >= Int(clip.fps) { still.append([Double(stillFrom) / clip.fps, Double(i) / clip.fps]) }
-                stillFrom = i
-                lastPrint = print
-            }
-            while !input.isReadyForMoreMediaData { try await Task.sleep(for: .milliseconds(2)) }
-            adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(i), timescale: CMTimeScale(clip.fps)))
-            progress?(Double(i + 1) / Double(n))
         }
+        if n > 0 { try await write(n - 1) }
         if n - stillFrom >= Int(clip.fps) { still.append([Double(stillFrom) / clip.fps, Double(n) / clip.fps]) }
         // The last frame lasts its frame's length, so the movie is the clip's length.
         input.markAsFinished()
@@ -286,7 +295,16 @@ public final class CodeClipRenderer: NSObject, WKNavigationDelegate, WKScriptMes
         return still
     }
 
-    private static func buffer(_ image: CGImage, width: Int, height: Int, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
+    /// A frame as the movie takes it, and its fingerprint.
+    private struct Copy: @unchecked Sendable {
+        let buffer: CVPixelBuffer
+        let print: [UInt8]
+    }
+
+    /// (A pool may be used from any thread.)
+    private struct Pool: @unchecked Sendable { let pool: CVPixelBufferPool? }
+
+    private nonisolated static func buffer(_ image: CGImage, width: Int, height: Int, pool: CVPixelBufferPool?) -> CVPixelBuffer? {
         var pb: CVPixelBuffer?
         if let pool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &pb) }
         if pb == nil { CVPixelBufferCreate(nil, width, height, kCVPixelFormatType_32BGRA, nil, &pb) }
@@ -301,7 +319,7 @@ public final class CodeClipRenderer: NSObject, WKNavigationDelegate, WKScriptMes
     }
 
     /// A small grey picture of a frame (192 px on its long side), to tell frames that look the same.
-    private static func fingerprint(_ image: CGImage) -> [UInt8] {
+    private nonisolated static func fingerprint(_ image: CGImage) -> [UInt8] {
         let long = 192.0, a = Double(image.width) / Double(max(1, image.height))
         let w = max(8, Int(a >= 1 ? long : long * a)), h = max(8, Int(a >= 1 ? long / a : long))
         var px = [UInt8](repeating: 0, count: w * h)

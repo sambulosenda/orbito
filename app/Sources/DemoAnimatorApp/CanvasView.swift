@@ -689,7 +689,7 @@ struct PlaybackBar: View {
             .help(preview.isPlaying ? "Pause (Space)" : "Play (Space)")
             .accessibilityLabel(preview.isPlaying ? "Pause" : "Play")
             Scrubber(preview: preview)
-            TimeReadout(preview: preview)
+            TimeReadout(preview: preview, output: true)
         }
         .foregroundStyle(.primary)
         .padding(.horizontal, 20)

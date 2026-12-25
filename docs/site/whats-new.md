@@ -4,6 +4,13 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
+## 1.10.1, 25 December 2026
+
+- **Phones stay on their stands**: With several phones on a desk, the ones at the ends could swing behind their stands as they moved. Each now turns on its own stand.
+- **Quicker code clips**: Change a code clip's words, colours or numbers and the new clip is ready sooner: about nine seconds for an eight-second MacBook clip, where it took up to eighteen.
+- **Thinner tracks**: Extra devices and the iPhone Duo's cover screen take about half the height on the timeline, so more of your project fits without scrolling.
+- **Fixes**: The player on the Style page shows the time and length of the trimmed video, not of the whole recording.
+
 ## 1.10, 25 December 2026
 
 - **Photoreal desks**: The six desks are now real-looking rooms, with soft shadows under your devices, a stand for each phone, and a keyboard and trackpad in front of a display. Each room downloads the first time you use it; until then, or offline, you see the simpler desk. Desk projects you already have keep the look they had, and `Photoreal Room` switches between the two.
@@ -11,8 +18,8 @@
 - **Lights**: Put up to five lights round the device, each with its own soft shadow, and shine them through blinds, a window, palm leaves, branches or water. Nine ready-made setups to start from, and `Real Shadows` cast by the device and hands themselves.
 - **Hands that type**: Hands type your own words on a MacBook, key by key, with a bar on the timeline to move and stretch, or reach up and touch its screen. With `Let Hands Type Along` on, they type when you did in a Mac recording; the letters you typed are never kept.
 - **Save a scene as a template**: `Save as Template…` keeps the device, light, background, motion, camera, titles, cards and music, ready for your next recording. There are thirteen new built-in templates too, 29 in all.
-- **Code clips, for agents**: An agent can write a small animated page and get it back as a clip on your device. Its words, colours, numbers and pictures stay yours to change in the inspector. The page runs with no internet access.
-- **Projects from other people**: One someone sends you now asks before copying in any file on your Mac that it names, including ones it isn't showing.
+- **Code clips, for agents**: An agent can write a small animated page and get it back as a clip on your device. The words, colours, numbers and pictures it makes adjustable are yours to change in the inspector. The page runs with no internet access.
+- **Projects from other people**: A project you downloaded or were sent already asked before copying in files from your Mac. It now asks about every one it names, including ones it isn't showing.
 - **Fixes**: Projects open without waiting for every template's picture, a device in a vertical video fills more of the frame, and Sequence moves all of a device's clips together.
 
 ## 1.9, 24 December 2026

@@ -10,7 +10,7 @@ struct CoverTrack: View {
     let preview: PreviewController
     let scale: TimelineScale
 
-    static let rowHeight: CGFloat = 44
+    static let rowHeight = TimelineMetrics.eventRow
     static let symbol = "rectangle.portrait.inset.filled"
 
     @MainActor static func shown(_ model: AppModel) -> Bool { model.style.deviceSize == .duo && model.outerVideo != nil }

@@ -1052,33 +1052,9 @@ mod focus_tests {
         assert!(engine.baked.is_none() && !engine.baked_env);
     }
 
-    #[test]
-    fn a_baked_desk_follows_the_devices_on_it() {
-        // A room of one triangle, a metre wide, a stand of one and a keyboard of one.
-        let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };
-        let room = move || baked::BakedStage {
-            mesh: mesh::Mesh { vertices: vec![point(0.0), point(0.5), point(1.0), point(0.0), point(0.1), point(0.2)], indices: vec![0, 1, 2, 3, 4, 5, 3, 4, 5] },
-            size: 4,
-            layers: vec![vec![200; 4 * 4 * 4]],
-            env: None,
-            desk: Some(baked::Desk { stand_from: 3, keys_from: 6, light: glam::Vec3::Y, light_size: 0.1 }),
-        };
-        let mut cfg = EngineConfig::new(320, 180, 1.6);
-        cfg.preset = Preset::Static;
-        cfg.msaa = 1;
-        cfg.style.stage = stage::Stage::Walnut;
-        cfg.style.stage_props = true;
-        cfg.style.stage_prop_mask = stage::PROP_ALL;
-        cfg.style.device_size = mesh::DeviceSize::Laptop;
-        let Ok(mut engine) = Engine::new(cfg) else { return };
-        engine.set_baked_source(Some(std::sync::Arc::new(move |name: &str, _| (name == "walnut-desk").then(&room))));
-        let laid = |e: &Engine| e.baked.as_ref().map(|b| (b.units, b.stands.len(), b.mesh.count, b.stand_mesh.is_some()));
-        let laptop = laid(&engine).expect("a laptop takes the whole desk");
-        assert!((laptop.0 - 9.43).abs() < 0.2, "a 212 mm lid is 2 units: {}", laptop.0);
-        assert_eq!((laptop.1, laptop.2, laptop.3), (0, 3, false));
-
-        // Every phone beside it gets a stand, not only the first.
-        let phone = |x: f32| ExtraDeviceConfig {
+    /// A phone linked to the first device, `x` device heights to its side.
+    fn phone_on_desk(x: f32) -> ExtraDeviceConfig {
+        ExtraDeviceConfig {
             screen_aspect: 0.46,
             input_quarter_turns: 0,
             crop: [0.0, 0.0, 1.0, 1.0],
@@ -1122,7 +1098,65 @@ mod focus_tests {
             device_moves: Vec::new(),
             face_cam: None,
             motion_start: None,
+        }
+    }
+
+    #[test]
+    fn a_moving_group_stays_on_its_stands_on_a_desk() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.preset = Preset::TiltSlide;
+        cfg.msaa = 1;
+        cfg.style.stage_props = true;
+        cfg.style.stage_prop_mask = stage::PROP_ALL;
+        let Ok(mut engine) = Engine::new(cfg.clone()) else { return };
+        engine.set_extra_devices(vec![phone_on_desk(0.6), phone_on_desk(1.2)]);
+        engine.set_primary_placement(PrimaryPlacement { pos_x: -0.6, pos_y: 0.0, pos_z: 0.0, scale: 1.0 });
+        // How far from its place (across and in depth) each device gets, once the entrance is over.
+        let strays = |e: &Engine| {
+            let dh = 2.0 * e.dims.half_h;
+            (30..100).map(|i| i as f64 * 0.1).fold([0.0f32; 3], |mut far, t| {
+                let (primary, group, vp, cam, target) = e.scene_state_at(t);
+                let mut at = vec![(primary.model, -0.6, 0.0)];
+                at.extend(e.extra_devices.iter().map(|d| (e.extra_globals_at(d, t, &primary, group, vp, cam, target).model, d.cfg.pos_x, d.cfg.pos_z)));
+                for (f, (m, x, z)) in far.iter_mut().zip(at) {
+                    *f = f.max((m[3][0] - x * dh).hypot(m[3][2] - z * dh));
+                }
+                far
+            })
         };
+        assert!(strays(&engine)[2] > 0.1, "off a desk the group turns as one: {:?}", strays(&engine));
+        cfg.style.stage = stage::Stage::Oak;
+        engine.set_style(cfg.style);
+        assert!(strays(&engine).iter().all(|&d| d < 0.03), "on a desk each keeps to its stand: {:?}", strays(&engine));
+    }
+
+    #[test]
+    fn a_baked_desk_follows_the_devices_on_it() {
+        // A room of one triangle, a metre wide, a stand of one and a keyboard of one.
+        let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };
+        let room = move || baked::BakedStage {
+            mesh: mesh::Mesh { vertices: vec![point(0.0), point(0.5), point(1.0), point(0.0), point(0.1), point(0.2)], indices: vec![0, 1, 2, 3, 4, 5, 3, 4, 5] },
+            size: 4,
+            layers: vec![vec![200; 4 * 4 * 4]],
+            env: None,
+            desk: Some(baked::Desk { stand_from: 3, keys_from: 6, light: glam::Vec3::Y, light_size: 0.1 }),
+        };
+        let mut cfg = EngineConfig::new(320, 180, 1.6);
+        cfg.preset = Preset::Static;
+        cfg.msaa = 1;
+        cfg.style.stage = stage::Stage::Walnut;
+        cfg.style.stage_props = true;
+        cfg.style.stage_prop_mask = stage::PROP_ALL;
+        cfg.style.device_size = mesh::DeviceSize::Laptop;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        engine.set_baked_source(Some(std::sync::Arc::new(move |name: &str, _| (name == "walnut-desk").then(&room))));
+        let laid = |e: &Engine| e.baked.as_ref().map(|b| (b.units, b.stands.len(), b.mesh.count, b.stand_mesh.is_some()));
+        let laptop = laid(&engine).expect("a laptop takes the whole desk");
+        assert!((laptop.0 - 9.43).abs() < 0.2, "a 212 mm lid is 2 units: {}", laptop.0);
+        assert_eq!((laptop.1, laptop.2, laptop.3), (0, 3, false));
+
+        // Every phone beside it gets a stand, not only the first.
+        let phone = phone_on_desk;
         engine.set_extra_devices(vec![phone(0.9), phone(1.3)]);
         assert_eq!(laid(&engine).map(|l| (l.1, l.2, l.3)), Some((2, 9, true)));
 

@@ -395,6 +395,55 @@ final class TemplateTests: XCTestCase {
         XCTAssertEqual(model.footage?.clips.map(\.url), [two.movie])
     }
 
+    func testASavedCodeClipWhosePictureChangedIsStillFound() async throws {
+        let art = try picture("art", 40, 40)
+        let clip = CodeClip(name: "Card", source: "<body><img src=a.png></body>", controls: [], width: 80, height: 160, scale: 2,
+                            duration: 0.2, images: ["a.png": art])
+        let movie = folder.appendingPathComponent(clip.fileName)
+        try FileManager.default.copyItem(at: try picture("frame", 80, 160), to: movie)
+        let saved = try await project(6)
+        saved.register(clip)
+        saved.extraTracks = [DeviceTrack(url: movie, duration: 0.2, start: 0)]
+        let kept = try XCTUnwrap(saved.projectFile(savedIn: nil))
+        XCTAssertEqual(kept.codeClips?.map(\.id), [clip.id])
+
+        try FileManager.default.removeItem(at: art)
+        _ = try picture("art", 60, 20)
+        XCTAssertNotEqual(clip.fileName, movie.lastPathComponent, "another picture, another name")
+
+        // Its movie is there: played as it is, and known for the clip it is, so it can be changed.
+        var file = kept
+        let model = try await project(6)
+        await model.refilmCodeClips(&file, receivedFrom: nil)
+        XCTAssertTrue(file.files.contains { $0.lastPathComponent == movie.lastPathComponent })
+        XCTAssertEqual(model.codeClip(for: movie)?.id, clip.id)
+
+        // Its movie is gone: filmed again, with the picture as it is now.
+        try FileManager.default.removeItem(at: movie)
+        defer {
+            try? FileManager.default.removeItem(at: clip.movieURL)
+            try? FileManager.default.removeItem(at: CodeClip.sidecarURL(forMovieNamed: clip.fileName))
+        }
+        file = kept
+        let later = try await project(6)
+        await later.refilmCodeClips(&file, receivedFrom: nil)
+        XCTAssertFalse(file.files.contains { $0.lastPathComponent == movie.lastPathComponent })
+        XCTAssertTrue(file.files.contains { $0.lastPathComponent == clip.fileName })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: clip.movieURL.path))
+    }
+
+    func testThePlayersTimeIsOfTheTrimmedVideo() async throws {
+        let model = try await project(5)
+        model.preview.setTrim(start: 1, end: 4)
+        func reads(_ output: Bool) -> String? { TimeReadoutView(preview: model.preview, output: output).accessibilityValue() as? String }
+        model.preview.seek(to: 2)
+        XCTAssertEqual(reads(true), "\(formatTime(1)) of \(formatTime(3))")
+        XCTAssertEqual(reads(true), ScrubberView(preview: model.preview).accessibilityValue() as? String)
+        XCTAssertEqual(reads(false), "\(formatTime(2)) of \(formatTime(5))", "the ruler's, with the trimmed ends")
+        model.preview.seek(to: 4.8)
+        XCTAssertEqual(reads(true), "\(formatTime(3)) of \(formatTime(3))")
+    }
+
     func testANewShapeKeepsWhenADeviceShowsAndItsTurn() async throws {
         let model = try await pair(.angledPair)
         XCTAssertNotNil(model.standingLayout(in: .landscape))
