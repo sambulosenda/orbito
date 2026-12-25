@@ -254,6 +254,15 @@ final class TemplateTests: XCTestCase {
         XCTAssertTrue(try paths([secret.standardizedFileURL.path], folder).copied.contains("drawn.mov"))
     }
 
+    func testAPictureAProjectNamesButDoesNotShowIsAskedAbout() async throws {
+        let model = try await project(6)
+        let (backdrop, logo) = (try picture("backdrop", 64, 64), try picture("logo", 64, 64))
+        (model.backgroundImage, model.backgroundMode, model.cards.logo) = (backdrop, .gradient, logo)
+        let file = try XCTUnwrap(model.projectFile(savedIn: nil))
+        XCTAssertFalse(file.filesInUse.contains(backdrop) || file.filesInUse.contains(logo), "a save leaves them out")
+        XCTAssertTrue(Set([backdrop, logo]).isSubset(of: model.filesNamed), "but either could be switched on")
+    }
+
     func testDeletingATemplateLeavesItsPicturesToTheProjectsUsingIt() async throws {
         let from = try await project(8)
         (from.backgroundImage, from.backgroundMode) = (try picture("backdrop", 64, 64), .image)

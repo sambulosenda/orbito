@@ -65,6 +65,13 @@ extension AppModel {
         var packaged: [String: String]
     }
 
+    /// Every file the project could come to show, not only those it shows now: a background
+    /// that's set but not chosen, a logo with no card on, a picture a code clip's control
+    /// goes back to.
+    var filesNamed: [URL] {
+        (projectFile(savedIn: nil)?.files ?? []) + codeClipsPlayed.flatMap(\.picturesNamed)
+    }
+
     /// The project as a package. `dir` is the folder the package goes in (recordings are also
     /// noted relative to it, as before packages). Files inside the project's own package
     /// (`current`) are always copied in, since that's the package being replaced; the rest only
