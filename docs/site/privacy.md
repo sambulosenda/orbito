@@ -14,4 +14,4 @@ Bezelcut does not collect, store or share any personal data.
 
 If this changes, this page will be updated before the change ships.
 
-Contact: sambulosendas@gmail.com
+Contact: support@bezelcut.com
