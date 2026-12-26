@@ -22,4 +22,4 @@ Bezelcut turns a screen recording of your iOS, Android, iPad or Mac app into a d
 **The app closed unexpectedly. Is my work lost?** No. Bezelcut saves your projects as you work, even ones you haven't named yet, and brings their windows back the next time you open it. To go back to an earlier state of a saved project, choose File > Revert To.
 
 ## Contact
-Report a problem or ask a question by email: sambulosendas@gmail.com
+Report a problem or ask a question by email: support@bezelcut.com

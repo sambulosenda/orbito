@@ -5,7 +5,7 @@ export const SITE = {
   version: '1.10.1',
   price: 49,
   priceCurrency: 'USD',
-  email: 'sambulosendas@gmail.com',
+  email: 'support@bezelcut.com',
   downloadUrl: 'https://bezelcut.com/Bezelcut.dmg',
   ogImage: 'https://bezelcut.com/media/og.jpg',
   polarCheckoutUrl: 'https://buy.polar.sh/polar_cl_MVBE1tMIeI9XySDZPBKv6Hy4R3SfPT4Sk79HG40VYNa',

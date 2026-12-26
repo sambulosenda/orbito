@@ -4,7 +4,7 @@ import SwiftUI
 
 /// The app's display name from Info.plist ("Bezelcut", on the Mac App Store too).
 enum AppInfo {
-    static let supportEmail = "sambulosendas@gmail.com"
+    static let supportEmail = "support@bezelcut.com"
 
     static let name: String = {
         if let display = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String, !display.isEmpty {
