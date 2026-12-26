@@ -293,8 +293,15 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     /// Builds the renderer's `DeviceLayerConfig` for this track at the given `trimStart`.
     /// `frameAspect` is the output's (width / height): where a face cam's corner is.
     /// `moves`: this device's own device moves, on the renderer's clock.
+    /// How far before the end the last frame is read.
+    static let lastFrame = 1.0 / 120
+
+    /// `held`: a device still there as the video ends stays until then (`CardTiming.deskHold`).
     public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style, frameAspect: Float = 16.0 / 9,
-                            moves: [CameraMove] = [], rowStart: Double? = nil) -> DeviceLayerConfig {
+                            moves: [CameraMove] = [], rowStart: Double? = nil,
+                            held: (from: Double, until: Double)? = nil) -> DeviceLayerConfig {
+        var end = start + duration
+        if let held, face == nil, start < held.from, end >= held.from - Self.lastFrame - 1e-3 { end = max(end, held.until) }
         let r = crop.rect
         let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
         let frame = flat && deviceSize == .watchUltra4 && deviceModel.isEmpty
@@ -308,7 +315,7 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             cropW: r[2],
             cropH: r[3],
             start: start - trimStart,
-            end: start + duration - trimStart,
+            end: end - trimStart,
             posX: posX,
             posY: posY,
             posZ: posZ,
