@@ -476,9 +476,14 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    /// Under an outro, and past its own end, the recording stands on a frame.
+    private func pushCensors() {
+        renderer?.setCensors(regions: censors.held(to: min(trimEnd, primaryDuration) - DeviceTrack.lastFrame))
+    }
+
     public func setCensors(_ regions: [CensorRegion]) {
         censors = regions
-        renderer?.setCensors(regions: regions)
+        pushCensors()
         renderCurrent()
     }
 
@@ -813,6 +818,7 @@ public final class PreviewController {
     public func setPrimaryPlacement(_ placement: PrimaryPlacement) {
         primaryPlacement = placement
         renderer?.setPrimaryPlacement(posX: placement.posX, posY: placement.posY, posZ: placement.posZ, scale: placement.scale)
+        if cards.background == .product, cards.shows(.outro) { pushShots() }
         deskChanged?()
         renderCurrent()
     }
@@ -964,12 +970,14 @@ public final class PreviewController {
     /// How long the other devices stay past the video's end, under an outro over the app on a desk.
     private var deskHold: Double { cardTiming.deskHold(cards: cards, onDesk: onDesk) }
 
-    /// The moment the other devices show: the playhead's, or the video's last while they're held.
-    private var extraTime: Double { deskHold > 0 && time > trimEnd - DeviceTrack.lastFrame ? trimEnd - DeviceTrack.lastFrame : time }
+    /// The moment another device shows: the playhead's, or the video's last while it's held.
+    private func extraTime(_ track: DeviceTrack) -> Double {
+        deskHold > 0 && track.stays(at: trimEnd) ? min(time, track.heldTime(trimEnd)) : time
+    }
 
     private func fetchExtraPausedFrames() {
-        let time = extraTime
         for track in extraTracks where !track.hidden {
+            let time = extraTime(track)
             guard let state = extraStates[track.id],
                   case .video(let asset, _) = state.media.kind else { continue }
             // Just short of the end, as for the main recording (fetchPausedFrame).
@@ -1096,16 +1104,17 @@ public final class PreviewController {
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()
+        // Before the shots: how much room an outro over the app makes goes by where the device stands.
+        renderer?.setPrimaryPlacement(posX: primaryPlacement.posX, posY: primaryPlacement.posY,
+                                      posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
         pushShots()
         pushTransitions()
         pushRotations()
         pushFolds()
         pushOuterScreenInfo()
         pushPrimaryVisibleEnd()
-        renderer?.setPrimaryPlacement(posX: primaryPlacement.posX, posY: primaryPlacement.posY,
-                                      posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
         pushExtraDevices()
-        renderer?.setCensors(regions: censors)
+        pushCensors()
         pushScreenChrome()
         renderer?.setHandSpans(spans: handSpans)
         renderer?.setTyping(keys: typing)
@@ -1302,6 +1311,7 @@ public final class PreviewController {
         pushFolds()
         pushOuterScreenInfo()
         pushPrimaryVisibleEnd()
+        pushCensors()
         pushExtraDevices()
         // An outro over the app makes its room where the video now ends.
         if cards.background == .product, cards.shows(.outro) { pushShots() }
@@ -1394,7 +1404,9 @@ public final class PreviewController {
         if !visibleExtras.isEmpty {
             extraBuffers = visibleExtras.map { track in
                 guard let st = extraStates[track.id] else { return nil }
-                if let out = st.videoOutput, let item = st.player?.currentItem {
+                let time = extraTime(track)
+                // Held, it keeps the frame it has: its player may run on.
+                if time == self.time, let out = st.videoOutput, let item = st.player?.currentItem {
                     let it = item.currentTime()
                     if isPlaying, out.hasNewPixelBuffer(forItemTime: it),
                        let pb = out.copyPixelBuffer(forItemTime: it, itemTimeForDisplay: nil) {
@@ -1402,7 +1414,6 @@ public final class PreviewController {
                         st.frameFetcher?.invalidate()
                     }
                 }
-                let time = extraTime
                 guard time >= track.start - 0.02, time <= track.start + track.duration + 0.02 else { return nil }
                 return st.lastInput
             }

@@ -296,12 +296,25 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
     /// How far before the end the last frame is read.
     static let lastFrame = 1.0 / 120
 
+    /// Whether the device is still there as the video ends at `end`, to be held from then on. A
+    /// face cam isn't: it's over with the video, or plays on.
+    func stays(at end: Double) -> Bool {
+        face == nil && start < end - Self.lastFrame && start + duration >= end - Self.lastFrame - 1e-4
+    }
+
+    /// The moment (scene seconds) of the frame it's held on when the video ends at `end`.
+    func heldTime(_ end: Double) -> Double { min(end - Self.lastFrame, start + duration) }
+
     /// `held`: a device still there as the video ends stays until then (`CardTiming.deskHold`).
     public func layerConfig(media: MediaInput, trimStart: Double, baseStyle: Style, frameAspect: Float = 16.0 / 9,
                             moves: [CameraMove] = [], rowStart: Double? = nil,
                             held: (from: Double, until: Double)? = nil) -> DeviceLayerConfig {
         var end = start + duration
-        if let held, face == nil, start < held.from, end >= held.from - Self.lastFrame - 1e-3 { end = max(end, held.until) }
+        var blurs = censors.map(\.region)
+        if let held, stays(at: held.from) {
+            end = max(end, held.until)
+            blurs = blurs.held(to: heldTime(held.from) - start + sourceIn)
+        }
         let r = crop.rect
         let croppedAspect = media.displayAspect * r[2] / max(r[3], 1e-3)
         let frame = flat && deviceSize == .watchUltra4 && deviceModel.isEmpty
@@ -345,7 +358,7 @@ public struct DeviceTrack: Identifiable, Equatable, @unchecked Sendable, Codable
             enter: enter,
             leave: leave,
             rotationMarkers: rotationMarkers.map { $0.marker(trimStart: trimStart) },
-            censors: censors.map(\.region),
+            censors: blurs,
             touches: (edits?.remap(touches) ?? touches).tracks,
             touchOffset: sourceIn,
             indicatorRadius: touches.indicatorRadius,

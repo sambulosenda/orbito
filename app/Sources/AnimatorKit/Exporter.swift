@@ -520,9 +520,9 @@ public final class Exporter: @unchecked Sendable {
         final class ExtraSources {
             private let items: [(track: DeviceTrack, source: FrameSource, trimStart: Double)]
 
-            private let holdAt: Double
+            private let holdAt: Double?
 
-            init(extraMedia: [(track: DeviceTrack, media: MediaInput)], trimStart: Double, holdAt: Double = .infinity) throws {
+            init(extraMedia: [(track: DeviceTrack, media: MediaInput)], trimStart: Double, holdAt: Double? = nil) throws {
                 self.holdAt = holdAt
                 var built: [(DeviceTrack, FrameSource, Double)] = []
                 for (track, media) in extraMedia {
@@ -532,11 +532,12 @@ public final class Exporter: @unchecked Sendable {
                 items = built
             }
 
-            /// Past `holdAt` (output seconds), the frames of that moment.
+            /// Past the video's end at `holdAt` (output seconds), the last frame of a device that stays.
             func frames(at t: Double) throws -> [CVPixelBuffer?] {
-                let outputTime = min(t, holdAt)
-                return try items.map { track, source, trimStart in
-                    let local = outputTime - (track.start - trimStart)
+                try items.map { track, source, trimStart in
+                    let end = holdAt.map { $0 + trimStart }
+                    let scene = end.map { track.stays(at: $0) ? min(t + trimStart, track.heldTime($0)) : t + trimStart } ?? t + trimStart
+                    let local = scene - track.start
                     guard local >= -1e-4, local <= track.duration + 1e-4 else { return nil }
                     return try source.frame(at: max(0, min(local, track.duration)))
                 }
@@ -553,7 +554,7 @@ public final class Exporter: @unchecked Sendable {
 
         func makeExtraSources() throws -> ExtraSources {
             try ExtraSources(extraMedia: extraMedia, trimStart: start - timing.lead,
-                             holdAt: deskHold > 0 ? timing.contentEnd - DeviceTrack.lastFrame : .infinity)
+                             holdAt: deskHold > 0 ? timing.contentEnd : nil)
         }
 
         /// The output's frames at `fps` that are written: all of them, or those in `options.window`.
@@ -698,7 +699,8 @@ public final class Exporter: @unchecked Sendable {
                 transitions.append(handoff)
             }
             renderer.setTransitions(transitions: transitions)
-            renderer.setCensors(regions: options.censors)
+            // Under an outro, and past its own end, the recording stands on a frame.
+            renderer.setCensors(regions: options.censors.held(to: min(start + seconds, media.duration) - DeviceTrack.lastFrame))
             renderer.setHandSpans(spans: options.handSpans)
             renderer.setTyping(keys: options.typing)
             let shown = CardTiming.deviceShown(cards: options.cards, timing: timing, end: options.primaryVisibleEnd.map { $0 - origin })
