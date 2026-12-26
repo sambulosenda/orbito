@@ -476,9 +476,14 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    /// Under an outro, and past its own end, the recording stands on a frame.
+    private func pushCensors() {
+        renderer?.setCensors(regions: censors.held(to: min(trimEnd, primaryDuration) - DeviceTrack.lastFrame))
+    }
+
     public func setCensors(_ regions: [CensorRegion]) {
         censors = regions
-        renderer?.setCensors(regions: regions)
+        pushCensors()
         renderCurrent()
     }
 
@@ -489,35 +494,42 @@ public final class PreviewController {
         renderCurrent()
     }
 
+    /// Whether the device stands on a desk (a see-through background has none).
+    private var onDesk: Bool { style.stage != .none && backgroundChoice != .transparent }
+
     private func pushShots() {
         let lead = introLead
         func moves(_ device: Bool) -> [CameraMove] {
             shots.filter { device ? $0.movesMainDevice : !$0.isDevice }.map { var s = $0; s.start += lead; return s.move }
         }
         renderer?.setCameraMoves(moves: moves(false))
+        renderer?.setDeviceMoves(moves: moves(true))
         // Other devices' own moves travel with their layers.
         if shots.contains(where: { $0.isDevice && $0.deviceTrack != nil }) || extraHadMoves {
             extraHadMoves = shots.contains { $0.isDevice && $0.deviceTrack != nil }
             pushExtraDevices()
         }
-        // An outro over the app lowers the device under its words.
+        // An outro over the app lowers the device under its words (on a desk, the camera rises).
+        let onDesk = self.onDesk
         // Where the device stands under the card at the end (its own moves and the camera's on, the
         // camera settled there), for how far to drop it.
         let standing = renderer.flatMap { renderer in
-            cards.productStanding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX) { trial in
+            cards.productStanding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX, onDesk: onDesk) { trial in
                 var trial = trial
                 trial.start += lead
-                renderer.setDeviceMoves(moves: moves(true) + [trial.move])
+                if onDesk { renderer.setCameraMoves(moves: moves(false) + [trial.move]) } else { renderer.setDeviceMoves(moves: moves(true) + [trial.move]) }
                 return CardSettings.bodyExtent(renderer.deviceOutlines(times: [cardTiming.total - 0.05], aspect: Float(width) / Float(height)))?.top
             }
         }
-        let ending = cards.productEnding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX,
+        let ending = cards.productEnding(timing: cardTiming, tall: height > width * 6 / 5, deviceSide: style.deviceX, onDesk: onDesk,
                                          device: standing, frame: CGSize(width: width, height: height)).map { s -> CameraMove in
             var s = s
             s.start += lead
             return s.move
         }
-        renderer?.setDeviceMoves(moves: moves(true) + (ending.map { [$0] } ?? []))
+        let last = ending.map { [$0] } ?? []
+        renderer?.setCameraMoves(moves: moves(false) + (onDesk ? last : []))
+        renderer?.setDeviceMoves(moves: moves(true) + (onDesk ? [] : last))
     }
 
     private func pushTransitions() {
@@ -555,7 +567,10 @@ public final class PreviewController {
         if cards.onScene(.intro) != oldCards.onScene(.intro) || cards.onScene(.outro) != oldCards.onScene(.outro) {
             pushPrimaryVisibleEnd()
         }
-        if cards.background != oldCards.background || cards.outro != oldCards.outro { pushShots() }
+        if cards.background != oldCards.background || cards.outro != oldCards.outro {
+            pushShots()
+            if !extraTracks.isEmpty { pushExtraDevices() }
+        }
         if cardTiming != oldTiming {
             // The video moved in the output, or the output got longer or shorter: everything
             // timed from the video's start moves with it, and the playhead stays in range.
@@ -610,7 +625,8 @@ public final class PreviewController {
                                                                       screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
                                                                       screenAspect: CGFloat(media?.displayAspect ?? 0.46) * screen[2] / screen[3]))
         // Last, so they cover the titles and captions under them.
-        layers += TitleRenderer.cardLayers(cards, frame: frame, timing: timing, palette: palette, deviceSide: style.deviceX)
+        layers += TitleRenderer.cardLayers(cards, frame: frame, timing: timing, palette: palette, deviceSide: style.deviceX,
+                                            desk: onDesk ? style.stage : .none)
         renderer.setOverlays(layers: layers)
     }
 
@@ -802,6 +818,7 @@ public final class PreviewController {
     public func setPrimaryPlacement(_ placement: PrimaryPlacement) {
         primaryPlacement = placement
         renderer?.setPrimaryPlacement(posX: placement.posX, posY: placement.posY, posZ: placement.posZ, scale: placement.scale)
+        if cards.background == .product, cards.shows(.outro) { pushShots() }
         deskChanged?()
         renderCurrent()
     }
@@ -879,7 +896,8 @@ public final class PreviewController {
             return track.layerConfig(media: state.media, trimStart: origin, baseStyle: style,
                                      frameAspect: Float(width) / Float(max(1, height)),
                                      moves: shots.filter { $0.moves(track: track.id) }.map { var s = $0; s.start += lead; return s.move },
-                                     rowStart: track.rowStart(in: extraTracks))
+                                     rowStart: track.rowStart(in: extraTracks),
+                                     held: deskHold > 0 ? (trimEnd, trimEnd + deskHold) : nil)
         }
         renderer?.setExtraDevices(devices: configs)
         deskChanged?()
@@ -949,8 +967,17 @@ public final class PreviewController {
         }
     }
 
+    /// How long the other devices stay past the video's end, under an outro over the app on a desk.
+    private var deskHold: Double { cardTiming.deskHold(cards: cards, onDesk: onDesk) }
+
+    /// The moment another device shows: the playhead's, or the video's last while it's held.
+    private func extraTime(_ track: DeviceTrack) -> Double {
+        deskHold > 0 && track.stays(at: trimEnd) ? min(time, track.heldTime(trimEnd)) : time
+    }
+
     private func fetchExtraPausedFrames() {
         for track in extraTracks where !track.hidden {
+            let time = extraTime(track)
             guard let state = extraStates[track.id],
                   case .video(let asset, _) = state.media.kind else { continue }
             // Just short of the end, as for the main recording (fetchPausedFrame).
@@ -1021,6 +1048,8 @@ public final class PreviewController {
             || newStyle.hideIndicators != style.hideIndicators
         // An outro over the app places its words by where the device rests.
         let sideChanged = cards.background == .product && cards.outro && newStyle.deviceX != style.deviceX
+        // A desk changes how that outro makes room, what stays under it, and the wall cards' words are on.
+        let deskMoved = newStyle.stage != style.stage && cards.background != .colours && (cards.intro || cards.outro)
         // A laptop plays its lid keys, a foldable its folds.
         let foldsChanged = newStyle.deviceSize.isLaptop != style.deviceSize.isLaptop
         style = newStyle
@@ -1028,10 +1057,11 @@ public final class PreviewController {
         deskChanged?()
         if foldsChanged { pushFolds() }
         if rippleChanged && !extraTracks.isEmpty { pushExtraDevices() }
-        if sideChanged {
+        if sideChanged || deskMoved {
             pushOverlays()
             pushShots()
         }
+        if deskMoved && !extraTracks.isEmpty { pushExtraDevices() }
         renderCurrent()
     }
 
@@ -1074,16 +1104,17 @@ public final class PreviewController {
         renderer = try FrameRenderer(settings: settings)
         pushTouches()
         pushOverlays()
+        // Before the shots: how much room an outro over the app makes goes by where the device stands.
+        renderer?.setPrimaryPlacement(posX: primaryPlacement.posX, posY: primaryPlacement.posY,
+                                      posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
         pushShots()
         pushTransitions()
         pushRotations()
         pushFolds()
         pushOuterScreenInfo()
         pushPrimaryVisibleEnd()
-        renderer?.setPrimaryPlacement(posX: primaryPlacement.posX, posY: primaryPlacement.posY,
-                                      posZ: primaryPlacement.posZ, scale: primaryPlacement.scale)
         pushExtraDevices()
-        renderer?.setCensors(regions: censors)
+        pushCensors()
         pushScreenChrome()
         renderer?.setHandSpans(spans: handSpans)
         renderer?.setTyping(keys: typing)
@@ -1280,7 +1311,10 @@ public final class PreviewController {
         pushFolds()
         pushOuterScreenInfo()
         pushPrimaryVisibleEnd()
+        pushCensors()
         pushExtraDevices()
+        // An outro over the app makes its room where the video now ends.
+        if cards.background == .product, cards.shows(.outro) { pushShots() }
         // The outro's place and the captions' follow the trim (titles are timed from it already).
         if cards.shows(.outro) || !captions.isEmpty { pushOverlays() }
         scheduleMusicRebuild(delay: 0.3)
@@ -1370,7 +1404,9 @@ public final class PreviewController {
         if !visibleExtras.isEmpty {
             extraBuffers = visibleExtras.map { track in
                 guard let st = extraStates[track.id] else { return nil }
-                if let out = st.videoOutput, let item = st.player?.currentItem {
+                let time = extraTime(track)
+                // Held, it keeps the frame it has: its player may run on.
+                if time == self.time, let out = st.videoOutput, let item = st.player?.currentItem {
                     let it = item.currentTime()
                     if isPlaying, out.hasNewPixelBuffer(forItemTime: it),
                        let pb = out.copyPixelBuffer(forItemTime: it, itemTimeForDisplay: nil) {

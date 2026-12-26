@@ -95,6 +95,55 @@ final class EndCardTests: XCTestCase {
         XCTAssertEqual(c.productEnding(timing: timing, tall: false, device: low, frame: frame)?.keys[1].panY, CardSettings.productDrop.wide)
     }
 
+    /// A device on a desk can't drop through it, and a phone's stand stays where it is: there the
+    /// camera rises, as far as the device would have dropped.
+    func testOnADeskTheCameraRisesUnderTheWords() throws {
+        let c = cards(logo: try icon())
+        let frame = CGSize(width: 1920, height: 1080)
+        let timing = c.timing(content: 8)
+        let standing = try XCTUnwrap(c.productStanding(timing: timing, tall: false, onDesk: true) { s in 0.2 - 0.7 * s.keys[1].panY })
+        XCTAssertEqual(standing.top, 0.2, accuracy: 1e-4)
+        XCTAssertEqual(standing.height, 0.7, accuracy: 1e-4)
+        let shot = try XCTUnwrap(c.productEnding(timing: timing, tall: false, onDesk: true, device: standing, frame: frame))
+        XCTAssertFalse(shot.isDevice, "nothing on the desk moves")
+        let bottom = TitleRenderer.card(c, .outro, colors: (Rgb(r: 0, g: 0, b: 0), Rgb(r: 0, g: 0, b: 0)), frame: frame,
+                                        start: timing.outroStart, end: timing.total, entering: true).map { $0.y + $0.size / 2 }.max()!
+        XCTAssertGreaterThanOrEqual(0.2 - 0.7 * shot.keys[1].panY, bottom, "its top under the words")
+        XCTAssertEqual(shot.keys[1].panY, shot.keys[2].panY, "held to the end")
+    }
+
+    /// Under an outro over the app the main device holds its last frame. On a desk the others do
+    /// too: a phone that went would leave its stand empty.
+    func testDevicesOnADeskStayUnderTheOutro() throws {
+        var c = cards(logo: try icon())
+        let timing = c.timing(content: 6)
+        XCTAssertEqual(timing.deskHold(cards: c, onDesk: true), timing.tail)
+        XCTAssertEqual(timing.deskHold(cards: c, onDesk: false), 0)
+        c.background = .colours
+        XCTAssertEqual(timing.deskHold(cards: c, onDesk: true), 0, "a card of its own covers them")
+    }
+
+    /// A card over a desk has its words on the wall, not on the background the desk hides: dark on
+    /// a pale wall whatever that background, white on a dark one.
+    func testWordsOverADeskReadOnItsWall() throws {
+        var c = cards(logo: try icon())
+        c.logo = nil
+        let timing = c.timing(content: 6)
+        let night = (Rgb(r: 0.05, g: 0.05, b: 0.1), Rgb(r: 0, g: 0, b: 0)), day = (Rgb(r: 1, g: 1, b: 1), Rgb(r: 0.9, g: 0.9, b: 0.9))
+        // How light the words are: their colour where they're solid.
+        func light(_ desk: Stage, _ palette: (Rgb, Rgb)) throws -> Double {
+            let words = try XCTUnwrap(TitleRenderer.cardLayers(c, frame: CGSize(width: 960, height: 540), timing: timing, palette: palette, desk: desk).first)
+            let px = [UInt8](words.rgba)
+            let solid = stride(from: 0, to: px.count, by: 4).filter { px[$0 + 3] > 250 }.map { Double(px[$0]) / 255 }
+            return solid.reduce(0, +) / Double(max(1, solid.count))
+        }
+        XCTAssertLessThan(try light(.oak, night), 0.3)
+        XCTAssertLessThan(try light(.concrete, night), 0.3)
+        XCTAssertGreaterThan(try light(.walnut, day), 0.8)
+        XCTAssertGreaterThan(try light(.none, night), 0.8, "off a desk, by the background as before")
+        XCTAssertLessThan(try light(.none, day), 0.3)
+    }
+
     /// Where the device stands is measured with the ending on at two drops: a laptop, whose body
     /// reaches down past the lid the drop is counted in, still drops clear of the words.
     func testHowFarADropMovesTheDeviceIsMeasured() throws {

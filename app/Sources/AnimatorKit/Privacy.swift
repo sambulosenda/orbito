@@ -158,6 +158,20 @@ public func censorRegions(_ censors: [Censor], edits: EditList?) -> [CensorRegio
     }
 }
 
+public extension Array where Element == CensorRegion {
+    /// The regions for a recording that stands still on its frame at `last` after that time (under
+    /// an outro over the app, or in a scene that runs on): one that covers the frame stays with it.
+    func held(to last: Double) -> [CensorRegion] {
+        // The frame shown began a little earlier, so a region that ends just before counts too.
+        let slack = 0.05
+        return map { r in
+            var r = r
+            if r.end >= last - slack, r.start <= last { r.end = 1e9 }
+            return r
+        }
+    }
+}
+
 public enum PrivacyScan {
     struct Pattern {
         let label: String

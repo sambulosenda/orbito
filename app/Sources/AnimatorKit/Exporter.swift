@@ -520,7 +520,10 @@ public final class Exporter: @unchecked Sendable {
         final class ExtraSources {
             private let items: [(track: DeviceTrack, source: FrameSource, trimStart: Double)]
 
-            init(extraMedia: [(track: DeviceTrack, media: MediaInput)], trimStart: Double) throws {
+            private let holdAt: Double?
+
+            init(extraMedia: [(track: DeviceTrack, media: MediaInput)], trimStart: Double, holdAt: Double? = nil) throws {
+                self.holdAt = holdAt
                 var built: [(DeviceTrack, FrameSource, Double)] = []
                 for (track, media) in extraMedia {
                     let src = try media.makeSource(start: max(0, track.sourceIn), seconds: max(0.1, track.duration))
@@ -529,9 +532,12 @@ public final class Exporter: @unchecked Sendable {
                 items = built
             }
 
-            func frames(at outputTime: Double) throws -> [CVPixelBuffer?] {
+            /// Past the video's end at `holdAt` (output seconds), the last frame of a device that stays.
+            func frames(at t: Double) throws -> [CVPixelBuffer?] {
                 try items.map { track, source, trimStart in
-                    let local = outputTime - (track.start - trimStart)
+                    let end = holdAt.map { $0 + trimStart }
+                    let scene = end.map { track.stays(at: $0) ? min(t + trimStart, track.heldTime($0)) : t + trimStart } ?? t + trimStart
+                    let local = scene - track.start
                     guard local >= -1e-4, local <= track.duration + 1e-4 else { return nil }
                     return try source.frame(at: max(0, min(local, track.duration)))
                 }
@@ -542,8 +548,13 @@ public final class Exporter: @unchecked Sendable {
             }
         }
 
+        /// Whether the devices stand on a desk (a see-through background has none).
+        var onDesk: Bool { options.style.stage != .none && options.background != .transparent }
+        var deskHold: Double { timing.deskHold(cards: options.cards, onDesk: onDesk) }
+
         func makeExtraSources() throws -> ExtraSources {
-            try ExtraSources(extraMedia: extraMedia, trimStart: start - timing.lead)
+            try ExtraSources(extraMedia: extraMedia, trimStart: start - timing.lead,
+                             holdAt: deskHold > 0 ? timing.contentEnd : nil)
         }
 
         /// The output's frames at `fps` that are written: all of them, or those in `options.window`.
@@ -657,22 +668,28 @@ public final class Exporter: @unchecked Sendable {
                 options.cameraShots.filter { device ? $0.movesMainDevice : !$0.isDevice }.map { var s = $0; s.start += lead; return s.move }
             }
             renderer.setCameraMoves(moves: moves(false))
-            // An outro over the app lowers the device under its words.
+            renderer.setDeviceMoves(moves: moves(true))
+            // (Placed first: how far it's lowered goes by where it stands.)
+            renderer.setPrimaryPlacement(posX: options.primaryPlacement.posX, posY: options.primaryPlacement.posY,
+                                         posZ: options.primaryPlacement.posZ, scale: options.primaryPlacement.scale)
+            // An outro over the app lowers the device under its words (on a desk, the camera rises).
             // Where the device stands under the card at the end (its own moves and the camera's on, the
             // camera settled there), for how far to drop it.
-            let standing = options.cards.productStanding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX) { trial in
+            let standing = options.cards.productStanding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX, onDesk: onDesk) { trial in
                 var trial = trial
                 trial.start += lead
-                renderer.setDeviceMoves(moves: moves(true) + [trial.move])
+                if onDesk { renderer.setCameraMoves(moves: moves(false) + [trial.move]) } else { renderer.setDeviceMoves(moves: moves(true) + [trial.move]) }
                 return CardSettings.bodyExtent(renderer.deviceOutlines(times: [timing.total - 0.05], aspect: Float(width) / Float(height)))?.top
             }
-            let ending = options.cards.productEnding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX,
+            let ending = options.cards.productEnding(timing: timing, tall: height > width * 6 / 5, deviceSide: options.style.deviceX, onDesk: onDesk,
                                                      device: standing, frame: CGSize(width: width, height: height)).map { s -> CameraMove in
                 var s = s
                 s.start += lead
                 return s.move
             }
-            renderer.setDeviceMoves(moves: moves(true) + (ending.map { [$0] } ?? []))
+            let last = ending.map { [$0] } ?? []
+            renderer.setCameraMoves(moves: moves(false) + (onDesk ? last : []))
+            renderer.setDeviceMoves(moves: moves(true) + (onDesk ? [] : last))
             let hidden = options.edits?.hiddenRanges(trimStart: start, lead: lead) ?? (starts: [], ends: [])
             renderer.setPrimaryHidden(starts: hidden.starts, ends: hidden.ends)
             var transitions = options.edits?.deviceTransitions(from: start, to: start + seconds, lead: lead) ?? []
@@ -682,11 +699,10 @@ public final class Exporter: @unchecked Sendable {
                 transitions.append(handoff)
             }
             renderer.setTransitions(transitions: transitions)
-            renderer.setCensors(regions: options.censors)
+            // Under an outro, and past its own end, the recording stands on a frame.
+            renderer.setCensors(regions: options.censors.held(to: min(start + seconds, media.duration) - DeviceTrack.lastFrame))
             renderer.setHandSpans(spans: options.handSpans)
             renderer.setTyping(keys: options.typing)
-            renderer.setPrimaryPlacement(posX: options.primaryPlacement.posX, posY: options.primaryPlacement.posY,
-                                         posZ: options.primaryPlacement.posZ, scale: options.primaryPlacement.scale)
             let shown = CardTiming.deviceShown(cards: options.cards, timing: timing, end: options.primaryVisibleEnd.map { $0 - origin })
             renderer.setPrimaryVisibleStart(start: shown.start)
             renderer.setPrimaryVisibleEnd(end: shown.end)
@@ -700,7 +716,8 @@ public final class Exporter: @unchecked Sendable {
                     e.track.layerConfig(media: e.media, trimStart: origin, baseStyle: options.style,
                                         frameAspect: Float(width) / Float(max(1, height)),
                                         moves: options.cameraShots.filter { $0.moves(track: e.track.id) }.map { var s = $0; s.start += lead; return s.move },
-                                        rowStart: e.track.rowStart(in: options.extraTracks))
+                                        rowStart: e.track.rowStart(in: options.extraTracks),
+                                        held: deskHold > 0 ? (start + seconds, start + seconds + deskHold) : nil)
                 })
             }
             let frame = CGSize(width: width, height: height)
@@ -717,7 +734,8 @@ public final class Exporter: @unchecked Sendable {
                                                                           screen: CGRect(x: screen[0], y: screen[1], width: screen[2], height: screen[3]),
                                                                           screenAspect: CGFloat(media.displayAspect) * screen[2] / screen[3]))
             // The cards cover the titles and captions under them; the mark goes over everything.
-            layers += TitleRenderer.cardLayers(options.cards, frame: frame, timing: timing, palette: palette, deviceSide: options.style.deviceX)
+            layers += TitleRenderer.cardLayers(options.cards, frame: frame, timing: timing, palette: palette, deviceSide: options.style.deviceX,
+                                               desk: onDesk ? options.style.stage : .none)
             if options.watermark {
                 layers += Watermark.layers(frame: frame, length: timing.total, social: !options.aspect.isAppStore)
             }

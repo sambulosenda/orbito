@@ -431,18 +431,22 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     /// `device`: where its body stands at the outro's end without the drop, and how far a device
     /// height's drop moves it (0..1 of `frame`, from `productStanding`): it drops at least far enough that its top clears the card's words
     /// (a wide window drops a little and its top stays up under the line and button).
-    public func productEnding(timing: CardTiming, tall: Bool, deviceSide: Float = 0,
+    /// `onDesk`: the device stands on a desk, which it can't drop through, and which the phones'
+    /// stands stay on. There it's the camera that rises, by as much: the desk goes low with all
+    /// that's on it.
+    public func productEnding(timing: CardTiming, tall: Bool, deviceSide: Float = 0, onDesk: Bool = false,
                               device: (top: Float, height: Float)? = nil, frame: CGSize? = nil) -> CameraShot? {
         guard background == .product, shows(.outro), timing.outro > 0 else { return nil }
         guard tall || abs(deviceSide) < 0.05 else { return nil }
         var s = CameraShot(kind: .keyframes, start: timing.outroStart - timing.lead, duration: max(0.5, timing.total - timing.outroStart))
-        s.target = .device
+        s.target = onDesk ? .camera : .device
         let rest = CameraKeyframe(at: 0)
         var low = CameraKeyframe(at: min(1, 0.9 / s.duration))
         // An end card's line, at its size in a tall frame, reaches further down, and further
         // on two lines: the device makes room for it.
         low.panY = tall ? Self.productDrop.tall + endLineDrop : Self.productDrop.wide
-        low.zoom = 1.08
+        // (A camera going in would grow the picture about its own middle, up under the words.)
+        low.zoom = onDesk ? 1 : 1.08
         if let device, device.height > 0.01, let frame,
            let bottom = TitleRenderer.card(self, .outro, colors: (Rgb(r: 0, g: 0, b: 0), Rgb(r: 0, g: 0, b: 0)), frame: frame,
                                   start: timing.outroStart, end: timing.total, entering: true, deviceSide: deviceSide)
@@ -452,6 +456,7 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
             let need = (bottom + Self.productGap - device.top) / device.height + (low.zoom - 1) / 2
             low.panY = max(low.panY, min(Self.productMostDrop, need))
         }
+        if onDesk { low.panY = -low.panY }
         var held = low
         held.at = 1
         s.keys = [rest, low, held]
@@ -468,12 +473,12 @@ public struct CardSettings: Equatable, @unchecked Sendable, Codable {
     /// without a drop, and how far a device height's drop moves it (0..1 of the frame). Measured
     /// with the ending itself at two drops (`top`: the device's top in the frame at the end with
     /// that ending on), as a laptop's body reaches past the lid a drop is counted in.
-    public func productStanding(timing: CardTiming, tall: Bool, deviceSide: Float = 0,
+    public func productStanding(timing: CardTiming, tall: Bool, deviceSide: Float = 0, onDesk: Bool = false,
                                 top: (CameraShot) -> Float?) -> (top: Float, height: Float)? {
-        guard let shot = productEnding(timing: timing, tall: tall, deviceSide: deviceSide) else { return nil }
+        guard let shot = productEnding(timing: timing, tall: tall, deviceSide: deviceSide, onDesk: onDesk) else { return nil }
         func at(_ drop: Float) -> Float? {
             var s = shot
-            for i in s.keys.indices where i > 0 { s.keys[i].panY = drop }
+            for i in s.keys.indices where i > 0 { s.keys[i].panY = onDesk ? -drop : drop }
             return top(s)
         }
         guard let none = at(0), let half = at(0.5), half - none > 0.005 else { return nil }
@@ -573,6 +578,12 @@ public struct CardTiming: Equatable, Sendable {
         let start = cards.onScene(.intro) ? timing.lead : nil
         let cardEnd = cards.onScene(.outro) ? timing.contentEnd : nil
         return (start, [end, cardEnd].compactMap { $0 }.min())
+    }
+
+    /// How long the devices of a scene on a desk stay after the video, each on its last frame: as
+    /// long as an outro over the app holds the main one. Gone, a phone would leave its stand behind.
+    public func deskHold(cards: CardSettings, onDesk: Bool) -> Double {
+        onDesk && cards.background == .product && cards.shows(.outro) ? tail : 0
     }
 
     /// A moment where the card stands complete: the intro just before it starts to leave, the
@@ -684,10 +695,13 @@ public enum TitleRenderer {
     }
 
     /// The cards alone, at the times `timing` gives them.
+    /// `desk`: the desk the scene is on, which hides the background: a card over it has its words on
+    /// the desk's wall.
     public static func cardLayers(_ cards: CardSettings, frame: CGSize, timing: CardTiming, palette: (Rgb, Rgb)?,
-                                  deviceSide: Float = 0) -> [OverlayLayer] {
+                                  deviceSide: Float = 0, desk: Stage = .none) -> [OverlayLayer] {
         var out: [OverlayLayer] = []
-        let colors = cards.colors ?? palette ?? (Rgb(r: 0.36, g: 0.42, b: 0.98), Rgb(r: 0.09, g: 0.07, b: 0.25))
+        let wall = cards.background == .colours ? nil : desk.wall.map { ($0, $0) }
+        let colors = wall ?? cards.colors ?? palette ?? (Rgb(r: 0.36, g: 0.42, b: 0.98), Rgb(r: 0.09, g: 0.07, b: 0.25))
         if timing.intro > 0 {
             out += card(cards, .intro, colors: colors, frame: frame, start: 0, end: timing.intro, entering: false)
         }
@@ -1580,5 +1594,20 @@ public struct StatCount: Equatable, Sendable {
         let out = (0..<count).map { text(at: Double($0) / Double(count - 1)) }
         // Neighbours that read the same (a small number counting) are one step.
         return out.reduce(into: [String]()) { if $0.last != $1 { $0.append($1) } }
+    }
+}
+
+extension Stage {
+    /// The colour of the wall behind a desk, about, in any light; nil without a desk.
+    var wall: Rgb? {
+        switch self {
+        case .none: nil
+        case .oak: Rgb(r: 0.82, g: 0.8, b: 0.78)
+        case .concrete: Rgb(r: 0.65, g: 0.64, b: 0.63)
+        case .loft: Rgb(r: 0.62, g: 0.48, b: 0.36)
+        case .walnut: Rgb(r: 0.27, g: 0.15, b: 0.07)
+        case .obsidian: Rgb(r: 0.11, g: 0.09, b: 0.07)
+        case .midnight: Rgb(r: 0.22, g: 0.15, b: 0.09)
+        }
     }
 }
