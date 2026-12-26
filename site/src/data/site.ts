@@ -2,7 +2,7 @@ export const SITE = {
   name: 'Bezelcut',
   alternateName: ['Bezelcut app', 'Bezelcut for Mac', 'Orbito'],
   url: 'https://bezelcut.com',
-  version: '1.10.1',
+  version: '1.10.2',
   price: 49,
   priceCurrency: 'USD',
   email: 'support@bezelcut.com',
