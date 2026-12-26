@@ -4,6 +4,11 @@
 
 - **Same app, new name**: Orbito is now called Bezelcut, at bezelcut.com. Your licence key, your projects (.orbito files) and your settings carry over, the app keeps updating itself as before, and links to orbitostudio.app lead to the same pages here.
 
+## 1.10.2, 26 December 2026
+
+- **Phones land on their stands**: On a desk, a phone could come in through its stand, or dip into the desk, on its way to its place. It now comes in from the front, clear of both, at larger sizes and after Edit as Keyframes too.
+- **A new address for help**: Report a Problem, in the Help menu, now writes to support@bezelcut.com.
+
 ## 1.10.1, 25 December 2026
 
 - **Phones stay on their stands**: With several phones on a desk, the ones at the ends could swing behind their stands as they moved. Each now turns on its own stand.
