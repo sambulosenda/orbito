@@ -249,6 +249,11 @@ const STAND_GIVE: f32 = 0.05;
 /// The top of the desk (and of the stand's base on it), down from the middle of the phone in its place.
 const DESK: f32 = -1.236;
 
+/// How much nearer the camera than its middle a phone's nearest corner is, turned like this.
+fn reach(turn: &Mat3) -> f32 {
+    turn.x_axis.z.abs() * 0.48 + turn.y_axis.z.abs() + turn.z_axis.z.abs() * 0.058
+}
+
 /// How far the phone's lowest corner is from its middle, in this pose.
 fn lowest(pose: &Pose) -> f32 {
     let turn = turn(pose);
@@ -258,7 +263,7 @@ fn lowest(pose: &Pose) -> f32 {
 /// How much nearer the camera a phone in this pose must be for its stand to be behind it: the
 /// most any part of the stand is in front of the phone's near face. The stand is
 /// `stage::add_magsafe_stand_at`'s: charging puck, stem and round base.
-fn behind(pose: &Pose, dock: &Dock) -> f32 {
+pub(crate) fn behind(pose: &Pose, dock: &Dock) -> f32 {
     // Half a phone across, up and through.
     const HALF: Vec3 = Vec3::new(0.48, 1.0, 0.058);
     // Clear of it by this much, so none of it glints through at an angle.
@@ -308,11 +313,16 @@ impl Preset {
     /// space: here it comes down onto its stand, where in the open it would rise from under the
     /// desk, and it keeps far enough in front of the stand, which doesn't move, for none of it to
     /// come through the phone as it turns. At rest it's the same pose. `docks`: the phones that
-    /// move by it together.
-    pub fn pose_on_stand(self, t: f64, speed: f64, bounce: f64, docks: &[Dock]) -> Pose {
+    /// move by it together. `room`: how much of the motion's own way toward the camera there's room
+    /// for (0..1); what keeps the phone in front of its stand comes on top, in full, but takes no
+    /// part of the phone further forward than `nearest`.
+    pub fn pose_on_stand(self, t: f64, speed: f64, bounce: f64, room: f32, nearest: f32, docks: &[Dock]) -> Pose {
         let from = self.pose_tuned(0.0, speed, bounce).y;
         let raw = |t: f64| {
             let mut pose = self.pose_tuned(t.max(0.0), speed, bounce);
+            if pose.z > 0.0 {
+                pose.z *= room;
+            }
             if from < -0.05 {
                 pose.y = -pose.y;
             }
@@ -350,7 +360,8 @@ impl Preset {
         };
         let push = evened(0) + (evened(1) - evened(0)) * now.fract() as f32;
         let mut pose = raw(t);
-        pose.z += push;
+        let front = docks.iter().map(|dock| pose.z + reach(&(dock.before * turn(&pose) * dock.after))).fold(f32::MIN, f32::max);
+        pose.z += push.min((nearest - front).max(0.0));
         pose
     }
 
@@ -872,13 +883,13 @@ mod tests {
         let turned = Mat3::from_rotation_y(0.3);
         let docks = [Dock { after: turned, ..Default::default() }, Dock { after: turned.transpose(), stand_yaw: -0.3, ..Default::default() }];
         for p in Preset::ALL {
-            for (speed, bounce) in [(1.0, 0.5), (2.0, 1.0)] {
+            for (speed, bounce, room) in [(1.0, 0.5, 1.0), (2.0, 1.0, 1.0), (1.0, 0.5, 0.5)] {
                 // (Those that start in place go down only to bring a part of the screen nearer.)
                 let lands = p.pose(0.0).y.abs() > 0.05;
                 // The edge of a phone can graze a stand between two frames, never for two running.
                 let mut through = false;
                 for i in 0..120 {
-                    let pose = p.pose_on_stand(i as f64 / 60.0, speed, bounce, &docks);
+                    let pose = p.pose_on_stand(i as f64 / 60.0, speed, bounce, room, f32::INFINITY, &docks);
                     let most = docks.iter().map(|dock| behind(&pose, dock)).fold(0.0, f32::max);
                     assert!(!(through && most > 0.03), "{p:?} at {i}: a stand is {most} through its phone");
                     through = most > 0.03;
@@ -888,10 +899,10 @@ mod tests {
         }
         // Where nothing's in the way it's the same pose, and it settles as it does anywhere.
         for (p, t) in [(Preset::Static, 1.0), (Preset::SlideIn, 0.4), (Preset::TiltSlide, 5.0), (Preset::SpinReveal, 5.0)] {
-            let pose = p.pose_on_stand(t, 1.0, 0.5, &[Dock::default()]);
+            let pose = p.pose_on_stand(t, 1.0, 0.5, 1.0, f32::INFINITY, &[Dock::default()]);
             assert!((pose.z - p.pose(t).z).abs() < 0.02 && pose.yaw == p.pose(t).yaw, "{p:?}");
         }
-        assert!(Preset::TiltSlide.pose_on_stand(0.0, 1.0, 0.5, &docks).y > 2.0, "it comes down onto the desk");
+        assert!(Preset::TiltSlide.pose_on_stand(0.0, 1.0, 0.5, 1.0, f32::INFINITY, &docks).y > 2.0, "it comes down onto the desk");
     }
 
     #[test]
