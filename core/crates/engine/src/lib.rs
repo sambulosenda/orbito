@@ -1577,11 +1577,56 @@ impl Engine {
         Self::prop_layout_for(&self.cfg, &self.dims)
     }
 
+    /// Whether the desk has stands for the phones on it.
+    fn has_stands(&self) -> bool {
+        self.stage_active() && self.cfg.style.stage_props && self.cfg.style.stage_prop_mask & stage::PROP_PERIPHERALS != 0
+    }
+
+    /// Whether the first device is a phone on a desk stand.
+    fn on_stand(&self) -> bool {
+        self.has_stands() && self.prop_layout() == stage::PropLayout::PhoneStand
+    }
+
+    /// Whether another device is an upright phone, which a desk has a stand for.
+    fn companion_on_stand(&self, dev: &GpuExtraDevice) -> bool {
+        self.has_stands()
+            && dev.cfg.face_cam.is_none()
+            && !dev.dims.flat
+            && !dev.cfg.screen_only
+            && dev.dims.base.is_none()
+            && !dev.dims.model.monitor()
+            && dev.dims.model != mesh::DeviceSize::Duo
+            && !dev.dims.model.watch()
+            && dev.screen_aspect < 0.85
+    }
+
+    /// How a device is turned where it's put, besides any motion.
+    fn own_turn(cfg: &ExtraDeviceConfig) -> glam::Mat3 {
+        glam::Mat3::from_rotation_y(cfg.yaw_deg.to_radians())
+            * glam::Mat3::from_rotation_x(-cfg.pitch_deg.to_radians())
+            * glam::Mat3::from_rotation_z(-cfg.roll_deg.to_radians())
+    }
+
+    /// The stands of the phones that move with the first device, its own (which faces front) first.
+    fn docks(&self) -> Vec<motion::Dock> {
+        let st = &self.cfg.style;
+        let turn = glam::Mat3::from_rotation_y(st.device_yaw_deg.to_radians())
+            * glam::Mat3::from_rotation_x(-st.device_pitch_deg.to_radians())
+            * glam::Mat3::from_rotation_z(-st.device_roll_deg.to_radians());
+        // (Alone, a device is turned after its motion; in a group, before.)
+        let first = if self.primary_placement.is_identity() {
+            motion::Dock { before: turn, ..Default::default() }
+        } else {
+            motion::Dock { after: turn, ..Default::default() }
+        };
+        let linked = self.extra_devices.iter().filter(|d| d.cfg.linked && self.companion_on_stand(d));
+        std::iter::once(first)
+            .chain(linked.map(|d| motion::Dock { after: Self::own_turn(&d.cfg), stand_yaw: d.cfg.yaw_deg.to_radians(), ..Default::default() }))
+            .collect()
+    }
+
     fn stage_floor_y(&self) -> f32 {
-        let phone_stand = self.stage_active()
-            && self.prop_layout() == stage::PropLayout::PhoneStand
-            && (self.cfg.style.stage_prop_mask & stage::PROP_PERIPHERALS) != 0;
-        let floor_gap = 0.002 + if phone_stand { stage::MAGSAFE_LIFT } else { 0.0 };
+        let floor_gap = 0.002 + if self.on_stand() { stage::MAGSAFE_LIFT } else { 0.0 };
         self.dims.base.map_or(self.fit_centre_y() - (self.fit_halves().1 + floor_gap), |b| b.front_bottom().x - 0.002)
     }
 
@@ -1598,23 +1643,13 @@ impl Engine {
     /// Where the other devices that are upright phones stand on the desk, first to last.
     fn companion_stands(&self) -> Vec<stage::CompanionStand> {
         let mut stands = Vec::new();
-        if !self.stage_active() || !self.cfg.style.stage_props || (self.cfg.style.stage_prop_mask & stage::PROP_PERIPHERALS) == 0 {
+        if !self.has_stands() {
             return stands;
         }
         let dh = 2.0 * self.dims.half_h;
         let floor_y = self.stage_floor_y();
         for dev in &self.extra_devices {
-            if dev.cfg.face_cam.is_some() {
-                continue;
-            }
-            let is_portrait_phone = !dev.dims.flat
-                && !dev.cfg.screen_only
-                && dev.dims.base.is_none()
-                && !dev.dims.model.monitor()
-                && dev.dims.model != mesh::DeviceSize::Duo
-                && !dev.dims.model.watch()
-                && dev.screen_aspect < 0.85;
-            if is_portrait_phone {
+            if self.companion_on_stand(dev) {
                 let center = Vec3::new(dev.cfg.pos_x, -dev.cfg.pos_y, dev.cfg.pos_z) * dh;
                 let p = self.stage_transform(floor_y).inverse().transform_point3(center);
                 stands.push(stage::CompanionStand::new(p.x, p.z, p.y.max(0.35), dev.cfg.yaw_deg, dev.cfg.scale.clamp(0.35, 1.4)));
@@ -3097,9 +3132,33 @@ impl Engine {
     /// settles, or `length` seconds if it never does. With Static set in its place the device
     /// moves as before, and the keyframes can be edited.
     pub fn bake_motion(&self, length: f64) -> camera::CameraMove {
-        bake_preset(self.cfg.preset, &self.cfg.style, self.dims.half_h, length)
+        if !self.on_stand() {
+            return bake_preset(self.cfg.preset, &self.cfg.style, self.dims.half_h, length);
+        }
+        let rest_dist = self.rest_framing_for(self.cfg.width as f32 / self.cfg.height as f32).0;
+        // Static, set in its place, keeps a turned phone in front of its stand itself.
+        let still = self.stand_pose(Preset::Static, 0.0, rest_dist).z;
+        let pose_at = |t: f64| {
+            let mut pose = self.stand_pose(self.cfg.preset, t, rest_dist);
+            pose.z -= still;
+            pose
+        };
+        bake_poses(pose_at, &self.cfg.style, self.dims.half_h, length)
     }
 
+    /// How much of a motion's way toward the camera there's room for, with the camera resting
+    /// `rest_dist` away: at large device sizes it's near, and the device would clip into it.
+    fn forward_room(&self, rest_dist: f32) -> f32 {
+        let ref_dist = self.dims.half_h / 0.78 / (FOV_Y_DEG.to_radians() * 0.5).tan();
+        (rest_dist / ref_dist).min(1.0)
+    }
+
+    /// Where `preset` has the first device, a phone on a stand, at output time `t`.
+    fn stand_pose(&self, preset: Preset, t: f64, rest_dist: f32) -> motion::Pose {
+        let st = &self.cfg.style;
+        let t = (t - st.motion_delay.max(0.0) as f64).max(0.0);
+        preset.pose_on_stand(t, st.motion_speed as f64, st.motion_bounce as f64, self.forward_room(rest_dist), rest_dist * STAND_NEAREST, &self.docks())
+    }
 
     fn globals_at(&self, t: f64) -> Globals {
         self.scene_state_at(t).0
@@ -3124,13 +3183,17 @@ impl Engine {
         let reflection = self.cfg.style.reflection.clamp(0.0, 1.0);
         let tan_half = (FOV_Y_DEG.to_radians() * 0.5).tan();
         let (rest_dist, lift) = self.rest_framing_for(aspect);
-        let pose = self.cfg.preset.pose_on(
-            self.cfg.style.device_size.laptop(),
-            (t - self.cfg.style.motion_delay.max(0.0) as f64).max(0.0),
-            self.cfg.style.motion_speed as f64,
-            self.cfg.style.motion_bounce as f64,
-        );
         let st = &self.cfg.style;
+        let pose = if self.on_stand() {
+            self.stand_pose(self.cfg.preset, t, rest_dist)
+        } else {
+            let motion_t = (t - st.motion_delay.max(0.0) as f64).max(0.0);
+            let mut pose = self.cfg.preset.pose_on(st.device_size.laptop(), motion_t, st.motion_speed as f64, st.motion_bounce as f64);
+            if pose.z > 0.0 {
+                pose.z *= self.forward_room(rest_dist);
+            }
+            pose
+        };
         // Transitions at cuts move the device by frame sizes at the resting distance.
         let tp = transition::pose_at(&self.transitions, t);
         let (frame_h, frame_w) = (2.0 * rest_dist * tan_half, 2.0 * rest_dist * tan_half * aspect);
@@ -3139,13 +3202,6 @@ impl Engine {
         let dh = 2.0 * self.dims.half_h;
         let (dm_x, dm_y, dm_z) = (dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh);
         let dm_scale = (1.0 / dm.dist_scale.max(0.05)).clamp(0.05, 20.0);
-        // Keep forward preset pushes from clipping into the camera at large device scales.
-        let pose_z = if pose.z > 0.0 {
-            let ref_dist = self.dims.half_h / 0.78 / tan_half;
-            pose.z * (rest_dist / ref_dist).min(1.0)
-        } else {
-            pose.z
-        };
         let (rot_z, rot_turns) = rotation_at(&self.rotation_markers, t);
         let style_rot = Mat4::from_rotation_y(st.device_yaw_deg.to_radians())
             * Mat4::from_rotation_x(-st.device_pitch_deg.to_radians())
@@ -3156,7 +3212,7 @@ impl Engine {
         let group_outer = Mat4::from_translation(Vec3::new(
             pose.x + tp.x * frame_w + dm_x,
             pose.y + tp.y * frame_h + dm_y,
-            pose_z + tp.z * rest_dist + dm_z,
+            pose.z + tp.z * rest_dist + dm_z,
         ))
             * Mat4::from_rotation_y(tp.yaw)
             * Mat4::from_rotation_x(-tp.pitch)
@@ -3639,21 +3695,24 @@ impl Engine {
             (m, tp_p.shadow, tp_p.opacity)
         } else {
             let local_t = (t - cfg.motion_start.unwrap_or(cfg.start)).max(0.0);
-            let pose = cfg.preset.pose_on(cfg.device_size.laptop(), local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
+            let pose = if self.companion_on_stand(dev) {
+                let dock = motion::Dock { before: Self::own_turn(cfg), stand_yaw: cfg.yaw_deg.to_radians(), ..Default::default() };
+                cfg.preset.pose_on_stand(local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64, self.forward_room(rest_dist), rest_dist * STAND_NEAREST, &[dock])
+            } else {
+                let mut pose = cfg.preset.pose_on(cfg.device_size.laptop(), local_t, cfg.motion_speed as f64, cfg.motion_bounce as f64);
+                if pose.z > 0.0 {
+                    pose.z *= self.forward_room(rest_dist);
+                }
+                pose
+            };
             let tp = transition::pose_at(&cfg.transitions(), t);
             let dm = camera::offset_at(&cfg.device_moves, t);
             let (dm_x, dm_y, dm_z) = (dm.pan[0] * dh, -dm.pan[1] * dh, dm.lens.max(1e-3).ln() * dh);
             let dm_scale = (1.0 / dm.dist_scale.max(0.05)).clamp(0.05, 20.0);
-            let pose_z = if pose.z > 0.0 {
-                let ref_dist = self.dims.half_h / 0.78 / tan_half;
-                pose.z * (rest_dist / ref_dist).min(1.0)
-            } else {
-                pose.z
-            };
             let own = Mat4::from_translation(Vec3::new(
                 pose.x + tp.x * frame_w + dm_x,
                 pose.y + tp.y * frame_h + dm_y,
-                pose_z + tp.z * rest_dist + dm_z,
+                pose.z + tp.z * rest_dist + dm_z,
             ))
                 * Mat4::from_rotation_y(tp.yaw)
                 * Mat4::from_rotation_x(-tp.pitch)
@@ -5064,9 +5123,11 @@ fn rgba_texture(device: &wgpu::Device, queue: &wgpu::Queue, width: u32, height: 
     }
 }
 
+/// How far toward the camera a phone may come to stay in front of its stand, of the way there.
+const STAND_NEAREST: f32 = 0.7;
+
 /// See `Engine::bake_motion`. `half_h` is half the device's height in world units.
 pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> camera::CameraMove {
-    let dh = 2.0 * half_h;
     let pose_at = |t: f64| {
         preset.pose_on(
             st.device_size.laptop(),
@@ -5075,6 +5136,12 @@ pub fn bake_preset(preset: Preset, st: &Style, half_h: f32, length: f64) -> came
             st.motion_bounce as f64,
         )
     };
+    bake_poses(pose_at, st, half_h, length)
+}
+
+/// `bake_preset` for any motion: the pose at each output time.
+fn bake_poses(pose_at: impl Fn(f64) -> motion::Pose, st: &Style, half_h: f32, length: f64) -> camera::CameraMove {
+    let dh = 2.0 * half_h;
     // A device move turns the device outside the style's own rotation and the preset inside
     // it, so the same turn is the preset's rotation seen through the style's.
     let style_rot = glam::Quat::from_rotation_y(st.device_yaw_deg.to_radians())

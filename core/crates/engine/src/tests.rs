@@ -1131,6 +1131,53 @@ mod focus_tests {
     }
 
     #[test]
+    fn a_large_phone_keeps_clear_of_its_stand_also_as_keyframes() {
+        let mut cfg = EngineConfig::new(320, 180, 0.46);
+        cfg.msaa = 1;
+        cfg.style.stage = stage::Stage::Oak;
+        cfg.style.stage_props = true;
+        cfg.style.stage_prop_mask = stage::PROP_ALL;
+        // So near the camera that a motion's own way toward it is cut short.
+        cfg.style.device_scale = 1.6;
+        let Ok(mut engine) = Engine::new(cfg) else { return };
+        for (preset, yaw) in [(Preset::TiltSlide, 0.0), (Preset::TiltSlide, 45.0), (Preset::SpinReveal, 0.0), (Preset::LiftUp, 0.0)] {
+            let mut style = engine.cfg.style.clone();
+            style.device_yaw_deg = yaw;
+            engine.set_style(style);
+            engine.set_preset(preset);
+            engine.set_device_moves(vec![]);
+            let models = |e: &Engine| (0..=180).map(|i| Mat4::from_cols_array_2d(&e.scene_state_at(i as f64 / 60.0).0.model)).collect::<Vec<_>>();
+            let moved = models(&engine);
+            let mut through = false;
+            for (i, m) in moved.iter().enumerate() {
+                let (yaw, pitch, roll) = glam::Quat::from_mat4(m).to_euler(glam::EulerRot::YXZ);
+                let at = m.w_axis;
+                let most = motion::behind(&motion::Pose { x: at.x, y: at.y, z: at.z, yaw, pitch, roll }, &Default::default());
+                assert!(!(through && most > 0.03), "{preset:?} at {i}: the stand is {most} through the phone");
+                through = most > 0.03;
+            }
+            let keys = engine.bake_motion(6.0);
+            engine.set_preset(Preset::Static);
+            engine.set_device_moves(vec![keys]);
+            for (i, (a, b)) in moved.iter().zip(models(&engine)).enumerate() {
+                let off = [(-0.48, -1.0), (0.48, -1.0), (0.48, 1.0)].map(|(x, y)| Vec3::new(x, y, 0.0)).map(|c| (a.transform_point3(c) - b.transform_point3(c)).length()).into_iter().fold(0.0, f32::max);
+                assert!(off < 0.06, "{preset:?} turned {yaw} at {i}: as keyframes it's {off} off");
+            }
+        }
+        // Those that turn the most would need to come right up to the camera: they stop short of it.
+        engine.set_device_moves(vec![]);
+        for preset in [Preset::GrandEntrance, Preset::HoverIn, Preset::FlipForward] {
+            engine.set_preset(preset);
+            for i in 0..=180 {
+                let (g, _, _, cam, _) = engine.scene_state_at(i as f64 / 60.0);
+                let m = Mat4::from_cols_array_2d(&g.model);
+                let front = [(-0.48, -1.0), (0.48, -1.0), (0.48, 1.0), (-0.48, 1.0)].map(|(x, y)| m.transform_point3(Vec3::new(x, y, 0.0)).z).into_iter().fold(f32::MIN, f32::max);
+                assert!(cam.z - front > 0.5, "{preset:?} at {i}: {} from the camera", cam.z - front);
+            }
+        }
+    }
+
+    #[test]
     fn a_baked_desk_follows_the_devices_on_it() {
         // A room of one triangle, a metre wide, a stand of one and a keyboard of one.
         let point = |x: f32| mesh::Vertex { pos: [x, 0.0, 0.0], normal: [0.0, 1.0, 0.0], ..bytemuck::Zeroable::zeroed() };

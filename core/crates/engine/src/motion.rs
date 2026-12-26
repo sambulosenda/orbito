@@ -1,6 +1,7 @@
 //! Motion presets. Every preset is a pure function of time `t` (seconds), so preview and export
 //! evaluate the exact same pose for the same `t` regardless of frame rate or seek order.
 
+use glam::{Mat3, Vec2, Vec3};
 use std::f64::consts::PI;
 
 /// Closed-form response of a damped spring released from rest at 0 toward a target of 1.
@@ -223,6 +224,80 @@ fn lerp(a: f64, b: f64, s: f64) -> f64 {
     a + (b - a) * s
 }
 
+/// A phone's place on a desk stand: how it's turned there besides the motion (before and after
+/// the motion's own turn), and which way its stand faces.
+#[derive(Clone, Copy, Debug)]
+pub struct Dock {
+    pub before: Mat3,
+    pub after: Mat3,
+    pub stand_yaw: f32,
+}
+
+impl Default for Dock {
+    fn default() -> Self {
+        Self { before: Mat3::IDENTITY, after: Mat3::IDENTITY, stand_yaw: 0.0 }
+    }
+}
+
+fn turn(pose: &Pose) -> Mat3 {
+    Mat3::from_rotation_y(pose.yaw) * Mat3::from_rotation_x(pose.pitch) * Mat3::from_rotation_z(pose.roll)
+}
+
+/// How far below its place a phone may dip as it lands on its stand.
+const STAND_GIVE: f32 = 0.05;
+
+/// The top of the desk (and of the stand's base on it), down from the middle of the phone in its place.
+const DESK: f32 = -1.236;
+
+/// How much nearer the camera than its middle a phone's nearest corner is, turned like this.
+fn reach(turn: &Mat3) -> f32 {
+    turn.x_axis.z.abs() * 0.48 + turn.y_axis.z.abs() + turn.z_axis.z.abs() * 0.058
+}
+
+/// How far the phone's lowest corner is from its middle, in this pose.
+fn lowest(pose: &Pose) -> f32 {
+    let turn = turn(pose);
+    -(turn.x_axis.y.abs() * 0.48 + turn.y_axis.y.abs() + turn.z_axis.y.abs() * 0.058)
+}
+
+/// How much nearer the camera a phone in this pose must be for its stand to be behind it: the
+/// most any part of the stand is in front of the phone's near face. The stand is
+/// `stage::add_magsafe_stand_at`'s: charging puck, stem and round base.
+pub(crate) fn behind(pose: &Pose, dock: &Dock) -> f32 {
+    // Half a phone across, up and through.
+    const HALF: Vec3 = Vec3::new(0.48, 1.0, 0.058);
+    // Clear of it by this much, so none of it glints through at an angle.
+    const CLEAR: f32 = 0.015;
+    let turn = dock.before * turn(pose) * dock.after;
+    let stand = Mat3::from_rotation_y(dock.stand_yaw);
+    let at = Vec3::new(pose.x, pose.y, pose.z);
+    let ring = |r: f32, i: usize| Vec2::from_angle(i as f32 * std::f32::consts::FRAC_PI_4) * r;
+    let puck = (0..8).map(|i| ring(0.235, i).extend(-0.059));
+    let stem = (0..=12).map(|i| Vec3::new(0.0, 0.0, -0.13).lerp(Vec3::new(0.0, -1.24, -0.24), i as f32 / 12.0));
+    let base = (0..8).map(|i| ring(0.42, i)).map(|p| Vec3::new(p.x, -1.236, p.y - 0.18));
+    let to_phone = turn.transpose();
+    let ray = to_phone * Vec3::Z;
+    puck.chain(stem).chain(base)
+        .filter_map(|p| {
+            // Where the line from this point toward the camera leaves the phone, if it meets it.
+            let from = to_phone * (stand * p - at);
+            let (mut enter, mut leave) = (f32::NEG_INFINITY, f32::INFINITY);
+            for axis in 0..3 {
+                if ray[axis].abs() < 1e-5 {
+                    if from[axis].abs() > HALF[axis] {
+                        return None;
+                    }
+                    continue;
+                }
+                let (a, b) = ((-HALF[axis] - from[axis]) / ray[axis], (HALF[axis] - from[axis]) / ray[axis]);
+                enter = enter.max(a.min(b));
+                leave = leave.min(a.max(b));
+            }
+            (enter <= leave).then_some(CLEAR - leave)
+        })
+        .fold(0.0, f32::max)
+}
+
 impl Preset {
     pub fn pose(self, t: f64) -> Pose {
         self.pose_tuned(t, 1.0, 0.5)
@@ -232,6 +307,62 @@ impl Preset {
     /// damping: 0.5 is the preset as designed, 0 removes overshoot, 1 is very bouncy.
     pub fn pose_tuned(self, t: f64, speed: f64, bounce: f64) -> Pose {
         self.pose_on(false, t, speed, bounce)
+    }
+
+    /// The pose of a phone that lives on a desk stand. The presets are made for a phone in empty
+    /// space: here it comes down onto its stand, where in the open it would rise from under the
+    /// desk, and it keeps far enough in front of the stand, which doesn't move, for none of it to
+    /// come through the phone as it turns. At rest it's the same pose. `docks`: the phones that
+    /// move by it together. `room`: how much of the motion's own way toward the camera there's room
+    /// for (0..1); what keeps the phone in front of its stand comes on top, in full, but takes no
+    /// part of the phone further forward than `nearest`.
+    pub fn pose_on_stand(self, t: f64, speed: f64, bounce: f64, room: f32, nearest: f32, docks: &[Dock]) -> Pose {
+        let from = self.pose_tuned(0.0, speed, bounce).y;
+        let raw = |t: f64| {
+            let mut pose = self.pose_tuned(t.max(0.0), speed, bounce);
+            if pose.z > 0.0 {
+                pose.z *= room;
+            }
+            if from < -0.05 {
+                pose.y = -pose.y;
+            }
+            // (Those that start in place go down only to bring a part of the screen nearer.)
+            if from.abs() > 0.05 {
+                if pose.y < -STAND_GIVE {
+                    // A spring that lands on a stand can't swing far past it,
+                    pose.y = -STAND_GIVE + (pose.y + STAND_GIVE) * 0.2;
+                }
+                // and no corner of the phone goes into the desk.
+                pose.y = pose.y.max(DESK - lowest(&pose));
+            }
+            pose
+        };
+        // How far forward it has to be around now: the most in the moments either side, evened
+        // out, so it's on its way before the stand is met and there's no jump as it is. The
+        // moments are on a fixed grid, and what's between two is blended: a phone that meets the
+        // stand from one moment to the next would otherwise come forward in steps.
+        const STEP: f64 = 0.02;
+        const REACH: usize = 12;
+        const AROUND: usize = 2 * REACH + 1;
+        let now = t * speed.clamp(0.25, 4.0) / STEP;
+        let near: [f32; 2 * AROUND + 2] = std::array::from_fn(|i| {
+            let pose = raw((now.floor() + i as f64 - AROUND as f64) * STEP / speed.clamp(0.25, 4.0));
+            docks.iter().map(|dock| behind(&pose, dock)).fold(0.0, f32::max)
+        });
+        let evened = |first: usize| {
+            (0..AROUND)
+                .map(|i| {
+                    let most = near[first + i..first + i + AROUND + 1].iter().fold(0.0f32, |a, &b| a.max(b));
+                    let weight = 1.0 - (std::f32::consts::TAU * (i as f32 + 1.0) / (AROUND as f32 + 1.0)).cos();
+                    most * weight / (AROUND as f32 + 1.0)
+                })
+                .sum::<f32>()
+        };
+        let push = evened(0) + (evened(1) - evened(0)) * now.fract() as f32;
+        let mut pose = raw(t);
+        let front = docks.iter().map(|dock| pose.z + reach(&(dock.before * turn(&pose) * dock.after))).fold(f32::MIN, f32::max);
+        pose.z += push.min((nearest - front).max(0.0));
+        pose
     }
 
     /// The pose on a device that is (`laptop`) or isn't a laptop. A laptop's base lies toward the
@@ -744,6 +875,34 @@ mod tests {
         let max = |zeta: f64| (0..2000).map(|i| spring(i as f64 * 0.001, 10.0, zeta)).fold(0.0, f64::max);
         assert!(max(0.4) > 1.05);
         assert!(max(1.0) <= 1.0 + 1e-9);
+    }
+
+    #[test]
+    fn a_phone_on_a_stand_keeps_clear_of_it_and_the_desk() {
+        // The first of a group is turned on a stand that isn't, the others with theirs.
+        let turned = Mat3::from_rotation_y(0.3);
+        let docks = [Dock { after: turned, ..Default::default() }, Dock { after: turned.transpose(), stand_yaw: -0.3, ..Default::default() }];
+        for p in Preset::ALL {
+            for (speed, bounce, room) in [(1.0, 0.5, 1.0), (2.0, 1.0, 1.0), (1.0, 0.5, 0.5)] {
+                // (Those that start in place go down only to bring a part of the screen nearer.)
+                let lands = p.pose(0.0).y.abs() > 0.05;
+                // The edge of a phone can graze a stand between two frames, never for two running.
+                let mut through = false;
+                for i in 0..120 {
+                    let pose = p.pose_on_stand(i as f64 / 60.0, speed, bounce, room, f32::INFINITY, &docks);
+                    let most = docks.iter().map(|dock| behind(&pose, dock)).fold(0.0, f32::max);
+                    assert!(!(through && most > 0.03), "{p:?} at {i}: a stand is {most} through its phone");
+                    through = most > 0.03;
+                    assert!(!lands || pose.y + lowest(&pose) > DESK - 1e-3, "{p:?} at {i}: {} is under the desk", pose.y + lowest(&pose));
+                }
+            }
+        }
+        // Where nothing's in the way it's the same pose, and it settles as it does anywhere.
+        for (p, t) in [(Preset::Static, 1.0), (Preset::SlideIn, 0.4), (Preset::TiltSlide, 5.0), (Preset::SpinReveal, 5.0)] {
+            let pose = p.pose_on_stand(t, 1.0, 0.5, 1.0, f32::INFINITY, &[Dock::default()]);
+            assert!((pose.z - p.pose(t).z).abs() < 0.02 && pose.yaw == p.pose(t).yaw, "{p:?}");
+        }
+        assert!(Preset::TiltSlide.pose_on_stand(0.0, 1.0, 0.5, 1.0, f32::INFINITY, &docks).y > 2.0, "it comes down onto the desk");
     }
 
     #[test]
